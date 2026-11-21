@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from recall_common import change_ledgers
+from recall_common import change_ledgers, run_git
 from route_docs import build_plan
 from task_context import snapshot, index_update
 from workspace_check import (
@@ -214,6 +214,65 @@ class WorkspaceTests(unittest.TestCase):
         (self.root / ".work/临时-孤儿").mkdir()
         self.task(extra="- task_temp_dirs: .work/临时-诊断\n")
         self.assertTrue({"unlisted-temp-artifact", "orphan-temp-artifact"} <= self.codes())
+
+    def test_scratch_ownership_uses_valid_ledger_paths_and_keeps_unknown_siblings(self):
+        self.write(".work/receipt.txt")
+        self.write(".work/acceptance/approved.png")
+        self.write(".work/acceptance/approved.png.bak")
+        self.write(".work/acceptance/bundle/details.txt")
+        self.write(".work/review/probe.py")
+        self.write(".work/invalid-keep.py")
+        self.task("| .work/receipt.txt | deliverable | keep | 正式收据 | - |\n"
+                  "| .work/acceptance/approved.png | evidence | keep | 验收 | - |\n"
+                  "| .work/acceptance/bundle/ | deliverable | keep | 验收包 | - |\n"
+                  "| .work/review/probe.py | probe | delete | 待清理 | - |\n"
+                  "| .work/invalid-keep.py | probe | keep | 临时 | - |\n")
+        findings = check_workspace(self.root, closing=ID)["findings"]
+        self.assertEqual({f["path"] for f in findings if f["code"] == "orphan-temp-artifact"},
+                         {".work/invalid-keep.py", ".work/acceptance/approved.png.bak"})
+        self.assertTrue(any(f["code"] == "delete-still-exists" and f["severity"] == "error"
+                            for f in findings))
+        self.assertTrue(any(f["code"] == "non-deliverable-kept" for f in findings))
+        self.assertTrue((self.root / ".work/review/probe.py").is_file())
+
+    @unittest.skipUnless(shutil.which("git"), "requires Git")
+    def test_scratch_ownership_uses_registered_worktrees_and_reports_other_entries(self):
+        def git(*args):
+            ok, out, err = run_git(args, cwd=self.root)
+            self.assertTrue(ok, out + err)
+
+        git("init")
+        git("-c", "user.name=Recall Test", "-c", "user.email=recall@example.test",
+            "commit", "--allow-empty", "--no-gpg-sign", "-m", "initial")
+        git("worktree", "add", "--detach", ".work/工作树 一", "HEAD")
+        git("worktree", "add", "--detach", ".work/group/工作树 二", "HEAD")
+        self.write(".work/group/notes.txt")
+        self.write(".work/unregistered/.git", "gitdir: somewhere\n")
+        findings = check_workspace(self.root)["findings"]
+        self.assertEqual({f["path"] for f in findings if f["code"] == "orphan-temp-artifact"},
+                         {".work/unregistered", ".work/group/notes.txt"})
+        with patch("workspace_check.git_output", return_value=None):
+            findings = check_workspace(self.root)["findings"]
+        self.assertEqual({f["path"] for f in findings if f["code"] == "orphan-temp-artifact"},
+                         {".work/工作树 一", ".work/group", ".work/unregistered"})
+
+    def test_scratch_ownership_does_not_trust_prunable_or_parent_repo_registrations(self):
+        marker = self.write(".work/checkpoint/.git", "gitdir: obsolete\n")
+        path = marker.parent.as_posix()
+        root = self.root.as_posix()
+        stale = f"worktree {root}\0\0worktree {path}\0prunable gitdir file does not exist\0\0"
+        nested = f"worktree {self.root.parent.as_posix()}\0\0worktree {path}\0\0"
+        for listing in (stale, nested):
+            with self.subTest(listing=listing), patch("workspace_check.git_output", return_value=listing):
+                self.assertIn("orphan-temp-artifact", self.codes())
+
+    def test_scratch_ownership_preserves_budget_boundaries_in_mixed_directories(self):
+        self.write(".work/mixed/record.txt")
+        self.write(".work/mixed/unknown.txt")
+        self.task("| .work/mixed/record.txt | deliverable | keep | 验收收据 | - |\n")
+        findings = check_workspace(self.root, max_entries=1)["findings"]
+        self.assertTrue(any(f["code"] == "incomplete-scratch-scan" and f["path"] == ".work/mixed"
+                            for f in findings))
 
     def test_gitignore_and_keep_cannot_hide_nondeliverables(self):
         self.write(".work/临时-诊断/a.py")

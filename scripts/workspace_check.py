@@ -4,10 +4,13 @@ from collections import Counter, deque
 from pathlib import Path
 import re
 
-from recall_common import CHANGE_ID_PATTERN, _table_rows_under_heading, change_ledgers
+from recall_common import CHANGE_ID_PATTERN, _table_rows_under_heading, change_ledgers, git_output
 from task_context import meaningful, read_changes, unfenced
 from workspace_paths import contract, field, linked, project_path, scan_entries, split_paths
 from pending_cleanup import check_pending_cleanup
+
+
+RETAINABLE_KINDS = {"deliverable", "runtime-data", "evidence"}
 
 
 def artifact_rows(text):
@@ -100,6 +103,7 @@ def scan_temp(root, folder, budget):
 
 def check_rows(root, rows, item, findings, closing):
     known, unresolved = [], []
+    owned = set()
     for row in rows:
         rel = row.get("path", "").strip().strip("`").rstrip("/")
         try:
@@ -111,8 +115,11 @@ def check_rows(root, rows, item, findings, closing):
         disposition = row.get("disposition", "")
         kind = row.get("artifact_kind", "")
         exists = path.exists()
+        retained = disposition == "keep" and kind in RETAINABLE_KINDS
+        if exists and (retained or disposition == "delete"):
+            owned.add(path)
         if disposition == "keep":
-            if kind not in {"deliverable", "runtime-data", "evidence"}:
+            if not retained:
                 add(findings, "non-deliverable-kept", rel, "非交付物必须删除；不能用keep/gitignore替代清理", task=item["id"])
             extended = "retention_basis" in row or "exit_condition" in row
             if extended or kind in {"runtime-data", "evidence"}:
@@ -135,7 +142,7 @@ def check_rows(root, rows, item, findings, closing):
     for path, count in Counter(known).items():
         if count > 1:
             add(findings, "duplicate-artifact", path, "产物在台账中重复登记", task=item["id"])
-    return known, unresolved
+    return known, unresolved, owned
 
 
 def check_task(root, label, text, item, cfg, findings, closing, budget):
@@ -151,7 +158,7 @@ def check_task(root, label, text, item, cfg, findings, closing, budget):
     if new and item.get("recall_route") in {"medium", "high"}:
         if not has_artifact_table(text):
             add(findings, "missing-artifact-ledger", label, "任务正文缺少产物台账表头（无产物也保留空表）", task=item["id"])
-    known, unresolved = check_rows(root, rows, item, findings, closing)
+    known, unresolved, owned = check_rows(root, rows, item, findings, closing)
     folders = split_paths(item.get("task_temp_dirs", ""))
     for rel in folders:
         try:
@@ -162,6 +169,7 @@ def check_task(root, label, text, item, cfg, findings, closing, budget):
             if folder.exists() and not folder.is_dir():
                 raise ValueError("临时目录路径实际是文件")
             if folder.is_dir():
+                owned.add(folder)
                 actual, boundaries, budget = scan_temp(root, folder, budget)
                 for path in actual:
                     if not any(path == k or path.startswith(k + "/") for k in known):
@@ -174,7 +182,74 @@ def check_task(root, label, text, item, cfg, findings, closing, budget):
             add(findings, "invalid-temp-directory", rel, str(error), task=item["id"])
     if field(ledger_text, "ledger_cleared") == "yes" and unresolved:
         add(findings, "false-cleanup-claim", label, "台账称已清零，但实际产物/处置尚未清零", task=item["id"])
-    return folders, budget
+    return folders, owned, budget
+
+
+def registered_worktrees(root, scratch):
+    """Find existing linked worktrees registered in this project's Git repository."""
+    listing = git_output(["worktree", "list", "--porcelain", "-z"], cwd=root, timeout=10)
+    registered = set()
+    for record in (listing or "").split("\0\0"):
+        first, *fields = record.split("\0")
+        if not first.startswith("worktree ") or any(
+            field == "bare" or field.split(" ", 1)[0] == "prunable" for field in fields
+        ):
+            continue
+        raw = first.removeprefix("worktree ")
+        # Git output is decoded as UTF-8 with normalized line endings.
+        if "\ufffd" in raw or "\n" in raw:
+            continue
+        path = Path(raw)
+        if path.is_absolute():
+            registered.add(path)
+    if root not in registered:
+        return set()
+    owned = set()
+    for path in registered:
+        if path == scratch or not path.is_relative_to(scratch):
+            continue
+        try:
+            worktree = project_path(root, path.relative_to(root).as_posix())
+            marker = worktree / ".git"
+            if not linked(marker) and marker.is_file():
+                owned.add(worktree)
+        except (ValueError, OSError):
+            continue
+    return owned
+
+
+def check_scratch(root, scratch, owned, findings, budget):
+    # Inspect only ancestors of known paths. A mixed directory can still have
+    # unknown siblings, while an entirely unknown subtree is one finding.
+    parents = {
+        parent for path in owned if path.is_relative_to(scratch)
+        for parent in path.parents if parent.is_relative_to(scratch)
+    }
+    pending = deque([scratch])
+    while pending:
+        directory = pending.popleft()
+        rel = directory.relative_to(root).as_posix()
+        try:
+            if linked(directory):
+                add(findings, "orphan-temp-artifact", rel,
+                    "临时路径是链接，需单独核实归属", "warning")
+                continue
+            entries, truncated = scan_entries(directory, budget)
+        except OSError:
+            add(findings, "incomplete-scratch-scan", rel, "无法读取临时目录，需核实")
+            continue
+        budget -= len(entries)
+        if truncated:
+            add(findings, "incomplete-scratch-scan", rel, "临时目录预算截断")
+        for entry in entries:
+            path = directory / entry.name
+            if path in owned:
+                continue
+            if path in parents and entry.is_dir(follow_symlinks=False):
+                pending.append(path)
+            else:
+                add(findings, "orphan-temp-artifact", path.relative_to(root).as_posix(),
+                    "临时路径没有活跃任务或 Git 工作树登记；核实旧任务/用户文件后处置", "warning")
 
 
 def result_view(findings):
@@ -208,6 +283,7 @@ def check_workspace(root, *, closing=None, task=None, round_id=None, max_entries
         raise ValueError("--round 须为正整数并搭配 --task；整案关闭不按轮次过滤")
     cfg = contract(root)
     findings, declared, ids, records = [], {}, [], []
+    owned = set()
     budget = max_entries
     for label, path in change_ledgers(root):
         text = path.read_text(encoding="utf-8")
@@ -221,7 +297,10 @@ def check_workspace(root, *, closing=None, task=None, round_id=None, max_entries
     for label, text, item in records:
         ids.append(item["id"])
         is_closing = (closing and selected == item["id"]) or item.get("status") == "promoting"
-        folders, budget = check_task(root, label, task_block(text, item["id"]), item, cfg, findings, is_closing, budget)
+        folders, task_owned, budget = check_task(
+            root, label, task_block(text, item["id"]), item, cfg, findings, is_closing, budget
+        )
+        owned.update(task_owned)
         for folder in folders:
             declared.setdefault(folder, []).append(item["id"])
     for folder, owners in declared.items():
@@ -237,13 +316,8 @@ def check_workspace(root, *, closing=None, task=None, round_id=None, max_entries
             "存在重复根路径；核查来源/引用，不能凭名称自动删除", "warning")
     scratch = project_path(root, cfg["scratch_root"])
     if scratch.is_dir():
-        entries, truncated = scan_entries(scratch, max_entries)
-        if truncated:
-            add(findings, "incomplete-scratch-scan", cfg["scratch_root"], "临时根目录预算截断")
-        for entry in entries:
-            rel = (scratch / entry.name).relative_to(root).as_posix()
-            if rel not in declared:
-                add(findings, "orphan-temp-artifact", rel, "临时根中没有活跃任务归属；核实旧任务/用户文件后处置", "warning")
+        owned.update(registered_worktrees(root, scratch))
+        check_scratch(root, scratch, owned, findings, max_entries)
     pending = check_pending_cleanup(root, ids, max_entries)
     findings.extend(pending["findings"])
     labels = {label for label, _, item in records if item["id"] == selected}
