@@ -68,22 +68,57 @@ def contract(root):
     return {"project_root": root.as_posix(), "scratch_root": scratch, "data_roots": data}
 
 
+def task_locations(root, max_entries=None):
+    """Discover physical task documents and directories left without a document."""
+    root = Path(root).resolve()
+    candidates, directories, issues = [], [], []
+    try:
+        base = project_path(root, "logic_changes")
+        entries, truncated = scan_entries(base, max_entries)
+    except FileNotFoundError:
+        return candidates, directories, issues
+    except (OSError, ValueError) as error:
+        return candidates, directories, [("logic_changes", str(error))]
+    if truncated:
+        issues.append(("logic_changes", "任务目录扫描预算截断"))
+    for entry in entries:
+        folder = base / entry.name
+        rel = folder.relative_to(root).as_posix()
+        try:
+            if linked(folder):
+                raise ValueError("任务目录入口是链接或重解析点，未遍历")
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            rel += "/logic_change.md"
+            body = project_path(root, rel)
+            try:
+                mode = body.lstat().st_mode
+            except FileNotFoundError:
+                directories.append(folder)
+                continue
+            if not stat.S_ISREG(mode):
+                raise ValueError("任务正文不是普通文件，须核实该路径")
+            candidates.append((rel, body))
+        except (OSError, ValueError) as error:
+            issues.append((rel, str(error)))
+    return candidates, directories, issues
+
+
+def strict_task_candidates(root):
+    """Enumeration for callers that require complete knowledge of task identities."""
+    candidates, _, issues = task_locations(root)
+    if issues:
+        path, reason = issues[0]
+        raise ValueError(f"无法完整核实任务目录 {path}：{reason}")
+    return candidates
+
+
 def task_ledgers(root):
     """One fixed level; never follow links into another project."""
-    root = Path(root).resolve()
-    base = Path(root) / "logic_changes"
-    if not base.is_dir():
-        return []
-    project_path(root, "logic_changes")
     from pending_cleanup import retired_task_paths
-    retired = retired_task_paths(root)
-    result = []
-    for child in sorted(base.iterdir()):
-        if child.is_dir():
-            path = project_path(root, child.relative_to(root).as_posix() + "/logic_change.md")
-            if path.is_file() and path.relative_to(root).as_posix() not in retired:
-                result.append((path.relative_to(root).as_posix(), path))
-    return result
+    candidates = strict_task_candidates(root)
+    retired = retired_task_paths(root, candidates=candidates)
+    return [(rel, path) for rel, path in candidates if rel not in retired]
 
 
 def scan_entries(directory, limit):
@@ -91,7 +126,7 @@ def scan_entries(directory, limit):
     entries = []
     with os.scandir(directory) as stream:
         for item in stream:
-            if len(entries) >= limit:
+            if limit is not None and len(entries) >= limit:
                 return sorted(entries, key=lambda e: e.name.casefold()), True
             entries.append(item)
     return sorted(entries, key=lambda e: e.name.casefold()), False

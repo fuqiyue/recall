@@ -71,6 +71,8 @@ from recall_common import (  # noqa: E402
     parse_porcelain,
     run_git,
 )
+from recall_audit.textutil import control_values
+from task_context import unfenced
 
 
 def _git_root(project_root: Path) -> Optional[Path]:
@@ -346,13 +348,20 @@ def _has_filled_commit_field(text: str) -> bool:
     )
 
 
+def _finalized_without_commit(text: str) -> bool:
+    """Final records may explicitly preserve that no implementation commit was known."""
+    fields = control_values(unfenced(text))
+    commits = fields.get("after_commit", []) + fields.get("commit", [])
+    return commits == ["none"] and fields.get("immutable", ["true"]) == ["true"]
+
+
 def backfill_after_commit(project_root: Path, quiet: bool = False) -> bool:
     """把 HEAD 提交关联的决策记录里的 after_commit 占位符回填为提交哈希。
 
     双通道定位记录：commit message 中 ``Ref: logic_version/records/*.md``
     指向的记录，以及本次提交文件清单里规范命名的记录（记录与代码同一
     提交时无需 Ref 行——自动保存提交正是这种情形）。识别新旧两种占位符；
-    Ref 显式指向的记录既无占位符也无已填哈希时打印警告而非静默跳过。
+    Ref 指向定稿时明确无提交的记录时保留原文，真正缺失或无效的字段仍提示。
     回填后以内部提交落盘（只 add 被回填的文件，绝不 ``add -A``，避免把
     无关脏文件卷进来）。失败只告警，不阻断同步。
     """
@@ -387,6 +396,8 @@ def backfill_after_commit(project_root: Path, quiet: bool = False) -> bool:
         try:
             text = record_path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
+            continue
+        if explicit_ref and RECORD_REL_RE.fullmatch(ref) and _finalized_without_commit(text):
             continue
         text, matched = _fill_placeholder(text, short_hash)
         if not matched:

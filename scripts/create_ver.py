@@ -141,18 +141,16 @@ def create_ver_record(title, scope, template_path=None, output_dir=None, *, proj
     except ValueError:
         display_path = filepath
 
-    print("✅ 已创建决策记录草稿；关联CHG完成验证与清理后定稿")
+    print("✅ 已创建决策记录草稿；核实决定及必要证据后定稿")
     print(f"   📄 文件: {display_path}")
     print(f"   🆔 版本号: {ver_id}")
     print(f"   📅 日期: {today_iso}")
     print()
     print("📝 下一步:")
-    print(f"   1. 编辑文件填写详细内容: {filepath.name}")
-    print("   2. 实施代码修改")
-    print("   3. 更新现行文档，清理并核结果，补齐本记录后定稿和更新索引")
-    print("   4. 关闭CHG并核公报；Git提交时引用本记录:")
-    print(f'      git commit -m "feat: 描述本次变更" -m "Ref: logic_version/records/{filename}"')
-    print("   5. after_commit 由 post-commit hook 自动回填（RULE-013），无需手动更新")
+    print(f"   在 {filepath.name} 写明仍需独立解释的决定、依据和适用范围。")
+    print("   核实现行文档、验证与清理结果后定稿并登记索引。")
+    print(f"   需要关联实施提交时，可在提交说明引用 Ref: logic_version/records/{filename}")
+    print("   受管理的 hook 只回填约定占位符。定稿时尚无可核实施提交可填 none。")
     return 0
 
 

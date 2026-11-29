@@ -17,6 +17,7 @@ from route_docs import build_plan
 from task_context import snapshot, index_update
 from workspace_check import (
     check_workspace,
+    cleanup_overview,
     format_incomplete_temp_scan_summary,
     summarize_incomplete_temp_scan_paths,
 )
@@ -63,6 +64,174 @@ class WorkspaceTests(unittest.TestCase):
 
     def codes(self, **options):
         return {f["code"] for f in check_workspace(self.root, **options)["findings"]}
+
+    def test_empty_original_task_directory_is_visible_after_the_body_exits(self):
+        body = self.task()
+        body.unlink()
+        folder = "logic_changes/feature"
+        self.assertFalse(snapshot(self.root)["items"])
+        selected = check_workspace(self.root, closing=ID)
+        self.assertFalse(selected["selection_ok"])
+        self.assertEqual(selected["task_result"]["pending_cleanup"],
+                         {"cleanup_complete": False, "remaining_paths": [folder]})
+        index, _, updated = index_update(self.root, snapshot(self.root))
+        index.write_text(updated, encoding="utf-8")
+        result = self.cli("workspace", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        pending = json.loads(result.stdout)["pending_cleanup"]
+        self.assertFalse(pending["cleanup_complete"])
+        self.assertEqual(pending["remaining_paths"], [folder])
+        self.assertIn(folder, self.cli("workspace").stdout)
+        self.assertTrue(body.parent.is_dir())
+        body.parent.rmdir()
+        self.assertTrue(check_workspace(self.root)["pending_cleanup"]["cleanup_complete"])
+        self.assertTrue((self.root / "logic_changes").is_dir())
+
+    def test_mixed_task_residue_lists_nested_paths_without_touching_active_tasks(self):
+        other = self.task(slug="active")
+        sibling = self.write("logic_changes/active/working.txt", "in use")
+        original = self.write("logic_changes/previous/review/keep.txt", "user material")
+        empty = original.parent / "empty"
+        empty.mkdir()
+        result = check_workspace(self.root, task=ID)
+        pending = result["pending_cleanup"]
+        self.assertEqual(set(pending["remaining_paths"]),
+                         {"logic_changes/previous", "logic_changes/previous/review",
+                          "logic_changes/previous/review/empty", "logic_changes/previous/review/keep.txt"})
+        self.assertFalse(pending["cleanup_complete"])
+        self.assertTrue(result["selection_ok"])
+        self.assertTrue(result["task_result"]["pending_cleanup"]["cleanup_complete"])
+        file_finding = next(f for f in pending["findings"] if f["path"].endswith("keep.txt"))
+        self.assertEqual(file_finding["code"], "unverified-task-entry")
+        self.assertIn("核实", file_finding["message"])
+        self.assertTrue(empty.is_dir() and other.is_file() and sibling.is_file())
+        self.assertEqual(original.read_text(encoding="utf-8"), "user material")
+        shown = self.cli("workspace", "--task", ID).stdout
+        for rel in pending["remaining_paths"]:
+            self.assertIn(rel, shown)
+
+    def test_unreadable_linked_or_truncated_residue_is_reported_at_its_path(self):
+        from workspace_paths import scan_entries
+        original = self.write("logic_changes/old/deep/uninspected.txt", "keep")
+        boundary = original.parent
+        rel = boundary.relative_to(self.root).as_posix()
+
+        def scan(folder, budget):
+            if folder == boundary:
+                raise PermissionError("denied for test")
+            return scan_entries(folder, budget)
+
+        with patch("workspace_check.scan_entries", side_effect=scan):
+            pending = check_workspace(self.root)["pending_cleanup"]
+        self.assertIn((rel, "incomplete-task-directory-scan"), {(f["path"], f["code"]) for f in pending["findings"]})
+        self.assertIn(rel, pending["remaining_paths"])
+        self.assertFalse(pending["cleanup_complete"])
+        with patch("workspace_check.linked", side_effect=lambda path: path == boundary):
+            pending = check_workspace(self.root)["pending_cleanup"]
+        self.assertIn(rel, pending["remaining_paths"])
+        self.assertNotIn(rel + "/uninspected.txt", pending["remaining_paths"])
+        self.write("logic_changes/old/deep/other.txt")
+        pending = check_workspace(self.root, max_entries=2)["pending_cleanup"]
+        self.assertIn((rel, "incomplete-task-directory-scan"), {(f["path"], f["code"]) for f in pending["findings"]})
+        self.assertFalse(pending["cleanup_complete"])
+
+    def test_one_linked_task_folder_does_not_hide_other_residual_paths(self):
+        safe = self.root / "logic_changes/empty"
+        safe.mkdir(parents=True)
+        unsafe = self.root / "logic_changes/linked"
+        unsafe.mkdir()
+        with patch("workspace_paths.linked", side_effect=lambda path: path == unsafe):
+            result = check_workspace(self.root)
+        self.assertFalse(result["ok"])
+        self.assertEqual(set(result["pending_cleanup"]["remaining_paths"]),
+                         {"logic_changes/empty", "logic_changes/linked"})
+        self.assertFalse(result["pending_cleanup"]["cleanup_complete"])
+
+    def test_pending_area_lists_specific_empty_directories_alongside_unknown_content(self):
+        empty = self.root / "logic_version/pending_cleanup/CHG-20261020-099/empty"
+        empty.mkdir(parents=True)
+        self.write("logic_version/pending_cleanup/unassigned.txt", "keep")
+        pending = check_workspace(self.root)["pending_cleanup"]
+        self.assertIn("logic_version/pending_cleanup/CHG-20261020-099/empty", pending["remaining_paths"])
+        self.assertIn("logic_version/pending_cleanup/CHG-20261020-099", pending["remaining_paths"])
+        self.assertIn("logic_version/pending_cleanup/unassigned.txt", pending["remaining_paths"])
+        self.assertFalse(pending["cleanup_complete"])
+
+    def test_cleanup_overview_uses_the_same_paths_without_scanning_active_scratch(self):
+        self.task()
+        self.write(".work/active/large.bin", "unrelated")
+        self.write("logic_changes/old/to-review.txt", "keep")
+        expected = check_workspace(self.root)["pending_cleanup"]
+        with patch("workspace_check.check_scratch", side_effect=AssertionError("unrelated scratch scan")), \
+                patch("workspace_check.check_task", side_effect=AssertionError("unrelated task audit")):
+            self.assertEqual(cleanup_overview(self.root), expected)
+
+    @unittest.skipUnless(shutil.which("git"), "git unavailable")
+    def test_interrupted_compaction_remains_visible_until_the_history_command_retries(self):
+        from compact_history import apply_plan, build_plan
+        from history_transaction import STAGING, transaction_paths
+
+        self.task()
+        name = "logic_version-20261129-098-finished.md"
+        record = self.write(f"logic_version/records/{name}",
+                            "# VER-20261129-098\n- version_id: VER-20261129-098\n- status: effective\n")
+        self.write("logic_version/index.md", "| version_id | date | status | summary | record |\n"
+                   "|---|---|---|---|---|\n"
+                   f"| VER-20261129-098 | 2026-11-29 | effective | 已交付 | [记录](records/{name}) |\n")
+        for args in (["init", "-q"], ["config", "core.autocrlf", "false"], ["add", "."],
+                     ["-c", "user.name=Recall Test", "-c", "user.email=recall@example.invalid",
+                      "-c", f"core.hooksPath={self.root / 'unused-hooks'}", "commit", "--no-gpg-sign", "-qm", "fixture"]):
+            ok, out, error = run_git(args, cwd=self.root)
+            self.assertTrue(ok, out + error)
+        plan = build_plan(self.root)
+        self.assertIn(name, plan.removed, plan.reasons)
+        self.assertTrue(cleanup_overview(self.root)["cleanup_complete"])
+        lock = self.root / STAGING
+        original_rmdir = Path.rmdir
+
+        def deny_staging_rmdir(path):
+            if path == lock:
+                raise PermissionError(13, "staging directory in use", str(path))
+            return original_rmdir(path)
+
+        with patch.object(Path, "rmdir", deny_staging_rmdir), self.assertRaises(OSError):
+            apply_plan(plan)
+        self.assertFalse(record.exists())
+        expected = transaction_paths(self.root)
+        self.assertIn(STAGING, expected)
+        self.assertGreater(len(expected), 1)  # The receipt survived the failed directory removal.
+        workspace = check_workspace(self.root, task=ID)
+        pending = workspace["pending_cleanup"]
+        self.assertEqual(pending["transaction_paths"], expected)
+        self.assertEqual(pending["remaining_paths"], expected)
+        self.assertFalse(pending["cleanup_complete"])
+        self.assertTrue(workspace["selection_ok"])
+        self.assertTrue(workspace["task_result"]["pending_cleanup"]["cleanup_complete"])
+        for command in ("workspace", "status"):
+            run = self.cli(command)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("recall compact --write", run.stdout)
+            for path in expected:
+                self.assertIn(path, run.stdout)
+        self.assertEqual(transaction_paths(self.root), expected)
+        retry = self.cli("compact", "--write", "--json")
+        self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+        cleared = check_workspace(self.root)["pending_cleanup"]
+        self.assertEqual(cleared["transaction_paths"], [])
+        self.assertTrue(cleared["cleanup_complete"])
+
+    def test_unverified_compact_directory_reports_its_scan_boundary(self):
+        from history_transaction import STAGING
+
+        child = self.write(STAGING + "/unknown.txt", "unverified owner")
+        pending = cleanup_overview(self.root, max_entries=1)
+        self.assertIn(STAGING, pending["remaining_paths"])
+        self.assertIn(("incomplete-compact-transaction-scan", STAGING),
+                      {(f["code"], f["path"]) for f in pending["findings"]})
+        self.assertFalse(pending["cleanup_complete"])
+        full = cleanup_overview(self.root)
+        self.assertIn(child.relative_to(self.root).as_posix(), full["transaction_paths"])
+        self.assertEqual(child.read_text(encoding="utf-8"), "unverified owner")
 
     def test_boundary_summary_preserves_count_and_groups_roots(self):
         paths = [
@@ -401,6 +570,76 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotEqual(self.cli("workspace").returncode, 0)
         self.assertFalse(check_workspace(self.root, task="CHG-19990101-999")["selection_ok"])
 
+    def retirement_task(self, rows, **task_options):
+        return self.task(extra="- retired_feature: 旧版成绩导出\n\n### 退役核对\n"
+                         "| kind | path | disposition | evidence |\n|---|---|---|---|\n" + rows, **task_options)
+
+    def test_retirement_review_only_runs_on_explicit_closure_of_its_task(self):
+        other_id = "CHG-20261020-002"
+        other = self.task(slug="other", change_id=other_id, extra="- retired_feature: 旧下载入口\n")
+        other.write_text(other.read_text(encoding="utf-8").replace("status: implementing", "status: promoting"),
+                         encoding="utf-8")
+        for optional_field in ("", "- retired_feature: none\n", "- retired_feature:\n"):
+            with self.subTest(field=optional_field):
+                self.task(extra=optional_field + "- next_action: 交付\n\n```markdown\n- retired_feature: 仅为示例\n```\n")
+                self.assertTrue(check_workspace(self.root, closing=ID)["ok"])
+        self.assertTrue(check_workspace(self.root, task=other_id)["ok"])
+        result = self.cli("workspace", "--closing", other_id, "--json")
+        self.assertEqual(result.returncode, 1)
+        findings = json.loads(result.stdout)["task_result"]["findings"]
+        self.assertEqual([f["code"] for f in findings], ["missing-retirement-table"])
+        self.assertEqual(findings[0]["path"], "logic_changes/other/logic_change.md")
+
+    def test_retirement_requires_a_live_table_with_the_declared_columns(self):
+        sample = ("| kind | path | disposition | evidence |\n|---|---|---|---|\n"
+                  "| code | none | not-applicable | 查过路由 |\n| test | none | not-applicable | 查过 CI |\n")
+        self.task(extra="- unused_field:\n- retired_feature: 旧下载\n\n```markdown\n### 退役核对\n" + sample
+                  + "```\n\n### 退役核对示例\n" + sample + "\n### 退役核对\n| kind | path | disposition |\n|---|---|---|\n")
+        self.assertIn("missing-retirement-table", self.codes(closing=ID))
+
+    def test_retirement_checks_literal_removed_and_retained_paths(self):
+        self.write(".gitignore", "old/\n")
+        old = self.write("old/export.py")
+        empty_dir = self.root / "tests/old-export"
+        empty_dir.mkdir(parents=True)
+        self.retirement_task("| code | old/export.py | remove | 路由和导出命令已切换 |\n"
+                             "| code | src/reader.py | keep | 在校读取归档成绩所需 |\n"
+                             "| test | tests/old-export | remove | 此目录旧入口验收已由新版覆盖 |\n"
+                             "| test | tests/test_export.py | update | 旧入口拒绝，新导出缺考为空用例通过 |\n")
+        findings = check_workspace(self.root, closing=ID)["task_result"]["findings"]
+        self.assertEqual({(f["code"], f["path"]) for f in findings}, {
+            ("retirement-path-still-exists", "old/export.py"), ("retirement-path-still-exists", "tests/old-export"),
+            ("missing-retirement-path", "src/reader.py"), ("missing-retirement-path", "tests/test_export.py"),
+        })
+        old.unlink()
+        empty_dir.rmdir()
+        self.write("src/reader.py")
+        self.write("tests/test_export.py")
+        self.assertEqual(self.cli("workspace", "--closing", ID).returncode, 0)
+
+    def test_retirement_requires_both_kinds_and_evidence_for_not_applicable(self):
+        code = "| code | src/旧入口.py | remove | 菜单和命令注册均已更新 |\n"
+        self.retirement_task(code)
+        self.assertIn("missing-retirement-kind", self.codes(closing=ID))
+        for evidence in ("-", "无", "<证据>"):
+            with self.subTest(evidence=evidence):
+                self.retirement_task(code + f"| test | none | not-applicable | {evidence} |\n")
+                self.assertIn("missing-retirement-evidence", self.codes(closing=ID))
+        self.retirement_task(code + "| test | none | not-applicable | 已查导出测试目录、脚本和 CI 用例清单 |\n")
+        self.assertTrue(check_workspace(self.root, closing=ID)["selection_ok"])
+
+    def test_retirement_rejects_placeholders_unsafe_paths_and_unsupported_dispositions(self):
+        self.retirement_task("| code | ../other/old.py | remove | 路由已迁移 |\n"
+                             "| code | src/*.py | remove | 原入口已移除 |\n"
+                             "| code | none | remove | 已检查 |\n"
+                             "| test | tests/a.py | skip | 原用例已停 |\n"
+                             "| other | . | keep | 用户仍在使用 |\n")
+        findings = check_workspace(self.root, closing=ID)["task_result"]["findings"]
+        self.assertEqual({f["path"] for f in findings if f["code"] == "invalid-retirement-path"},
+                         {"../other/old.py", "src/*.py", "none", "."})
+        self.assertIn("invalid-retirement-kind", {f["code"] for f in findings})
+        self.assertIn("invalid-retirement-disposition", {f["code"] for f in findings})
+
     def test_shared_temp_directory_blocks_both_tasks(self):
         self.task(extra="- task_temp_dirs: .work/临时-共用\n")
         other = self.task(slug="other", extra="- task_temp_dirs: .work/临时-共用\n", change_id="CHG-20261020-002")
@@ -448,6 +687,99 @@ class WorkspaceTests(unittest.TestCase):
         path.write_text(path.read_text(encoding="utf-8").replace("| 正式证据 | - | - | - | 01 |",
             "| 正式证据 | - | 关案结论的验证依据 | 对应决定被替代且无引用时复核 | 01 |"), encoding="utf-8")
         self.assertTrue(check_workspace(self.root, closing=ID)["selection_ok"])
+
+    def task_with_entry_paths(self, rows, **options):
+        task = self.task(rows=rows, **options)
+        original = "| path | artifact_kind | disposition | reason | cleaned_at |\n|---|---|---|---|---|"
+        extended = "| path | artifact_kind | disposition | reason | cleaned_at | entry_paths |\n|---|---|---|---|---|---|"
+        task.write_text(task.read_text(encoding="utf-8").replace(original, extended), encoding="utf-8")
+
+    def test_closing_report_checks_its_actual_path_and_linked_entries(self):
+        report = self.write("docs/核对/旧报告 v1.md", "一次性核对结论")
+        self.write(".gitignore", "docs/核对/\n")
+        index = self.write("docs/README.md", "[本周结果](<核对/旧报告 v1.md#结论>)\n")
+        history = self.write("docs/历史/index.md", "## 仅供追溯\n[当时报告][old]\n\n[old]: ../核对/旧报告%20v1.md#复测\n")
+        self.task_with_entry_paths("| docs/核对/旧报告 v1.md | scratch | delete | 结论已进现行说明，未决项已交维护任务 | - | docs/README.md; docs/历史/index.md |\n")
+        self.assertIn("delete-still-exists", self.codes(closing=ID))
+        report.unlink()
+        self.assertTrue(check_workspace(self.root, task=ID)["selection_ok"])
+        result = self.cli("workspace", "--closing", ID, "--json")
+        self.assertEqual(result.returncode, 1)
+        findings = json.loads(result.stdout)["task_result"]["findings"]
+        self.assertEqual({f["path"] for f in findings if f["code"] == "artifact-entry-still-links"},
+                         {"docs/README.md", "docs/历史/index.md"})
+        index.write_text(f"[报告原件](<{report.as_posix()}#结论>)\n", encoding="utf-8")
+        self.assertTrue(any(f["code"] == "artifact-entry-still-links" and f["path"] == "docs/README.md"
+                            for f in check_workspace(self.root, closing=ID)["task_result"]["findings"]))
+        index.write_text("历史编号 REPORT-12。示例 `[结果](<核对/旧报告 v1.md>)`。\n", encoding="utf-8")
+        history.write_text("旧报告编号 REPORT-12。\n\n[old]: ../核对/旧报告%20v1.md\n"
+                           "```md\n[当时报告][old]\n```\n<!-- [示例][old] -->\n"
+                           "[同名外站](https://example.invalid/核对/旧报告%20v1.md)\n", encoding="utf-8")
+        self.assertEqual(self.cli("workspace", "--closing", ID).returncode, 0)
+
+    def test_retiring_both_report_and_entry_accounts_for_missing_entry(self):
+        self.write("docs/旧入口/README.md", "[报告](../报告.md)\n")
+        rows = ("| docs/报告.md | scratch | delete | 复测已结，结论在已有用例 | - | docs/旧入口/README.md |\n"
+                "| docs/旧入口/ | scratch | delete | 该任务的临时导航也退出 | - | none |\n")
+        self.task_with_entry_paths(rows)
+        self.assertIn("artifact-entry-still-links", self.codes(closing=ID))
+        (self.root / "docs/旧入口/README.md").unlink()
+        (self.root / "docs/旧入口").rmdir()
+        self.assertTrue(check_workspace(self.root, closing=ID)["selection_ok"])
+        self.task_with_entry_paths(rows.splitlines(keepends=True)[0])
+        self.assertIn("unverified-artifact-entry", self.codes(closing=ID))
+
+    def test_report_entry_checks_only_declared_safe_entries_of_the_closing_task(self):
+        self.task()
+        other = "CHG-20261020-002"
+        self.write("docs/binary.md").write_bytes(b"\xff")
+        self.task_with_entry_paths("| docs/旧报告.md | scratch | delete | 结论已交付 | - | ../outside.md; docs/binary.md; docs/*.md; junction/index.md |\n",
+                                   slug="other", change_id=other)
+        self.assertTrue(check_workspace(self.root, closing=ID)["ok"])
+        with patch("workspace_paths.linked", side_effect=lambda p: p == self.root / "junction"):
+            findings = check_workspace(self.root, closing=other)["task_result"]["findings"]
+        self.assertEqual({f["path"] for f in findings if f["code"] == "unverified-artifact-entry"},
+                         {"../outside.md", "docs/binary.md", "docs/*.md", "junction/index.md"})
+        self.assertTrue(any("junction" in f["message"] for f in findings if f["path"] == "junction/index.md"))
+
+    def test_whole_temp_retention_warns_without_deleting_or_blocking_active_task(self):
+        artifact = self.write(".work/临时-多轮/candidate.json", "pending candidate")
+        self.extended_task("| .work/临时-多轮 | runtime-data | keep | 恢复材料 | - | 未完批次恢复 | 批次结束复核 | 01 |\n")
+        data = check_workspace(self.root, task=ID)
+        findings = [f for f in data["task_result"]["findings"] if f["code"] == "broad-temp-retention"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["severity"], "warning")
+        self.assertTrue(data["selection_ok"])
+        self.assertEqual(self.cli("workspace", "--task", ID).returncode, 0)
+        self.assertEqual(artifact.read_text(encoding="utf-8"), "pending candidate")
+        self.assertFalse(check_workspace(self.root, closing=ID)["selection_ok"])
+
+    def test_retention_scope_normalizes_paths_and_includes_ancestors(self):
+        self.write(".work/临时-多轮/a.json")
+        for rel in [".work\\临时-多轮\\", ".work/"]:
+            with self.subTest(path=rel):
+                self.extended_task(f"| {rel} | evidence | keep | 复核 | - | 原件核验 | 核验完复核 | 01 |\n")
+                self.assertIn("broad-temp-retention", self.codes(task=ID, round_id="1"))
+
+    def test_specific_retained_artifacts_do_not_trigger_whole_workspace_warning(self):
+        self.write(".work/临时-多轮/pending/a.json")
+        self.write(".work/临时-多轮/result.json")
+        self.write("data/official/a.json")
+        self.extended_task("| .work/临时-多轮/pending | runtime-data | keep | 候选 | - | 下轮恢复 | 本课提交后复核 | 02 |\n"
+                           "| .work/临时-多轮/result.json | evidence | keep | 回执 | - | 本课验收 | 验收完成后复核 | 01 |\n"
+                           "| data/official | runtime-data | keep | 正式数据 | - | 业务查询 | 功能退役后复核 | 01 |\n")
+        data = check_workspace(self.root, task=ID)
+        self.assertTrue(data["selection_ok"])
+        self.assertNotIn("broad-temp-retention", {f["code"] for f in data["findings"]})
+
+    def test_retention_warning_does_not_need_a_complete_scan_or_read_artifacts(self):
+        self.write(".work/临时-多轮/a.bin", "not a document")
+        self.write(".work/临时-多轮/b.bin")
+        self.extended_task("| .work/临时-多轮 | evidence | keep | 原件 | - | 复核输入 | 本阶段结束复核 | 01 |\n")
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("artifact content must not be loaded")):
+            codes = self.codes(task=ID, max_entries=1)
+        self.assertIn("broad-temp-retention", codes)
+        self.assertIn("incomplete-temp-scan", codes)
 
 
 if __name__ == "__main__":

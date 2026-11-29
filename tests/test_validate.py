@@ -90,16 +90,10 @@ class RejectedRecordRegistrationTests(unittest.TestCase):
             result.warnings,
         )
 
-    def test_effective_record_still_requires_registration(self) -> None:
+    def test_effective_record_without_current_use_is_only_a_review_hint(self) -> None:
         result = self._run("")
-        self.assertTrue(
-            [
-                msg
-                for msg in result.warnings
-                if "VER-20260816-101" in msg and "有效决策索引" in msg
-            ],
-            result.warnings,
-        )
+        self.assertFalse(result.warnings, result.warnings)
+        self.assertTrue(any('1 份历史记录' in msg and 'recall compact' in msg for msg in result.info))
 
     def test_rule_row_link_counts_as_registration(self) -> None:
         """RULE-002：宪法索引只留最近几条，规则行"决策记录"列的链接是长期落点。"""
@@ -110,6 +104,7 @@ class RejectedRecordRegistrationTests(unittest.TestCase):
             "## 有效决策索引\n\n完整索引见 index.md。\n"
         )
         result = self._run(readme)
+        self.assertFalse(result.info, result.info)
         self.assertFalse(
             [msg for msg in result.warnings if "VER-20260816-101" in msg],
             result.warnings,
@@ -132,14 +127,13 @@ class RejectedRecordRegistrationTests(unittest.TestCase):
                 records, index_path, "", result, [domain_text]
             )
         self.assertFalse(result.warnings, result.warnings)
+        self.assertFalse(result.info, result.info)
 
     def test_mention_outside_rule_row_does_not_count(self) -> None:
         """正文里顺带提到 VER 不算引用：只有规则定义行的链接才是落点。"""
         result = self._run("背景：参见 VER-20260816-101 的讨论。\n")
-        self.assertTrue(
-            [msg for msg in result.warnings if "VER-20260816-101" in msg],
-            result.warnings,
-        )
+        self.assertFalse(result.warnings, result.warnings)
+        self.assertTrue(any('1 份历史记录' in msg for msg in result.info))
 
 
 class ChildReadmeCoverageTests(unittest.TestCase):

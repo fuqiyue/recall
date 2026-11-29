@@ -92,7 +92,7 @@ class RecordContextTests(unittest.TestCase):
     def test_live_draft_is_consistent_across_real_commands(self):
         checked = run_cli(self.root, 'validate')
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
-        for forbidden in ('未登记到 logic_version/index.md', '未被现行文档引用', f'{self.record.name} 未关联'):
+        for forbidden in ('未登记到 logic_version/index.md', '份历史记录未列入现行规则', f'{self.record.name} 未关联'):
             self.assertNotIn(forbidden, checked.stdout)
         self.assertIn('未归档草稿', checked.stdout)
         self.assertIn('活跃草稿（未归档）', run_cli(self.root, 'list').stdout)
@@ -106,7 +106,7 @@ class RecordContextTests(unittest.TestCase):
         self.record.write_text(record_text(immutable='true'), encoding='utf-8')
         checked = run_cli(self.root, 'validate')
         self.assertIn('未登记到 logic_version/index.md', checked.stdout)
-        self.assertIn('未被现行文档引用', checked.stdout)
+        self.assertIn('1 份历史记录未列入现行规则', checked.stdout)
         self.assertNotIn('活跃草稿（未归档）', run_cli(self.root, 'list').stdout)
 
     def test_unmatched_draft_is_not_silently_treated_as_complete(self):
@@ -169,8 +169,6 @@ class RecordContextTests(unittest.TestCase):
         path.write_text(text, encoding='utf-8')
         index = self.root / 'logic_version/index.md'
         index.write_text(f'| {IDENTITY} | original |\n| VER-20261013-902 | correction |\n', encoding='utf-8')
-        readme = self.root / 'logic_readme.md'
-        readme.write_text(readme.read_text(encoding='utf-8') + f'\n| {IDENTITY} | original |\n| VER-20261013-902 | correction |\n', encoding='utf-8')
         return path
 
     def test_append_commit_evidence_resolves_traceability_without_mutation(self):
@@ -181,6 +179,9 @@ class RecordContextTests(unittest.TestCase):
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertNotIn(f'{self.record.name} 未关联', checked.stdout)
         self.assertIn('提交关联由追加记录 VER-20261013-902 提供', checked.stdout)
+        self.assertIn('1 份历史记录未列入现行规则', checked.stdout)
+        (self.root / 'logic_version/index.md').write_text('', encoding='utf-8')
+        self.assertIn('VER-20261013-902 未登记', run_cli(self.root, 'validate').stdout)
         queried = run_cli(self.root, 'query', 'commit', commit)
         self.assertEqual(queried.returncode, 0, queried.stdout + queried.stderr)
         self.assertIn(IDENTITY, queried.stdout)
@@ -194,6 +195,7 @@ class RecordContextTests(unittest.TestCase):
         self.assertEqual(checked.returncode, 1)
         self.assertIn(f'{self.record.name} 未关联 Git commit', checked.stdout)
         self.assertIn('无效', checked.stdout)
+        self.assertIn('2 份历史记录未列入现行规则', checked.stdout)
 
     def test_draft_correction_cannot_supply_commit_evidence(self):
         self._correct(self._commit(), immutable='false')
@@ -209,6 +211,26 @@ class RecordContextTests(unittest.TestCase):
                 correction.write_text(original.replace(f'corrects: {IDENTITY}', f'corrects: {target}'), encoding='utf-8')
                 checked = run_cli(self.root, 'validate')
                 self.assertIn(f'{self.record.name} 未关联 Git commit', checked.stdout)
+
+                self.assertIn('corrects 未绑定到唯一、不同的归档原件', checked.stdout)
+
+    def test_ambiguous_or_forged_record_cannot_authorize_commit_correction(self):
+        correction = self._correct(self._commit())
+        original = self.record.read_bytes()
+        for record in (self.record, correction):
+            duplicate = record.with_name(record.stem + '-duplicate.md')
+            duplicate.write_bytes(record.read_bytes())
+            checked = run_cli(self.root, 'validate')
+            self.assertIn('撞号', checked.stdout)
+            self.assertIn('corrects 未绑定到唯一、不同的归档原件', checked.stdout)
+            self.assertIn(f'{self.record.name} 未关联 Git commit', checked.stdout)
+            duplicate.unlink()
+        self.record.rename(self.record.with_name('logic_version-20261013-903-impostor.md'))
+        checked = run_cli(self.root, 'validate')
+        self.assertIn('corrects 未绑定到唯一、不同的归档原件', checked.stdout)
+        self.record.write_bytes(original.replace(IDENTITY.encode(), b'VER-20261013-904'))
+        checked = run_cli(self.root, 'validate')
+        self.assertIn('corrects 未绑定到唯一、不同的归档原件', checked.stdout)
 
 
 class GitFailureTests(unittest.TestCase):

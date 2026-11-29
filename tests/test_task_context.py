@@ -128,6 +128,26 @@ class TaskContextTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             tasks.index_update(self.root, tasks.snapshot(self.root))
 
+    def test_cleanup_only_retires_its_own_row_and_rechecks_the_path(self):
+        target = "logic_changes/完成/logic_change.md"
+        other = "logic_changes/他人/logic_change.md"
+        first = tasks.read_changes(change(), target)
+        second = tasks.read_changes(change("002"), other)
+        initial = ledger().replace(tasks.bulletin([]), tasks.bulletin(first + second))
+        self.write(initial)
+        body = self.root / target
+        body.parent.mkdir(parents=True)
+        body.write_text(change(), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "活跃正文"):
+            tasks.refresh_cleanup_bulletin(self.root, target)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), initial)
+        body.unlink()
+        tasks.refresh_cleanup_bulletin(self.root, target)
+        expected = initial.replace(tasks.bulletin(first + second), tasks.bulletin(second))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected)
+        tasks.refresh_cleanup_bulletin(self.root, target)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected)
+
     def test_validate_reports_stale_index_without_mutation(self):
         from validate import ValidationResult
         self.write(ledger(change()))

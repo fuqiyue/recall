@@ -51,13 +51,15 @@ bash ~/tools/recall/recall.sh init
 | 找到本次应读的文档 | `recall route <任务ID、路径或关键词>` |
 | 查看项目与 Git 状态 | `recall status` |
 | 核对文档一致性 | `recall validate` / `recall audit` |
+| 查看待清理的文件和目录 | `recall workspace` |
+| 重试一项已交付任务的清理 | `recall cleanup <原任务相对路径> --write` |
 | 查询文件的设计决策 | `recall query file <路径>` |
 | 保存并同步进度 | `recall sync` |
 | 查看完整命令 | `recall help` |
 
 `sync` 默认自动提交已跟踪文件的变更，再拉取变基并推送。新文件由你先 `git add` 选入，或用 `--include-new` 一并纳入；提交前会列出文件清单。配置与说明见 [Git 同步](references/git-sync.md)。
 
-需要维护任务公报、文件地图或核对任务产物时，参阅[工作路径与任务](references/workspace-tasks.md)，了解 `index`、`inventory`、`path` 和 `workspace`。
+任务交付后可先用 `recall cleanup <原任务相对路径>` 预览，权限恢复后重跑原来的写命令。可删标记、交付依据及输出示例见[工作路径与任务](references/workspace-tasks.md#按原路径重试任务清理)。
 
 ## 文档如何协作
 

@@ -29,11 +29,11 @@ python -m unittest discover -s tests
 recall audit --json
 ```
 
-预期：next显示进行中及下一步；改前/改后问候断言一致。修改与验证节点记入同一修订表；自审通过后按需更新readme、清理临时产物，workspace按CHG核对实物；将需求、修订表与清理事实归入精简VER/index。关闭时移除任务文件和空目录，再运行index/next。
+预期能在 `next` 看到进行中的任务，改前和改后对 `greet("Recall")` 的断言一致。此例只整理实现，现有测试已覆盖结果。用一句话记录验证结论，处置临时产物，运行 `recall workspace --closing CHG-ID` 核对后移除任务正文及空目录。再用 `index` 和 `next` 确认退出，此案无需独立 VER。
 
 ## 3. 中断接手：继续promoting清单
 
-教学现场：实现与测试已通过，readme已更新，但台账尚未处置、VER尚未定稿。CHG保持promoting，`next_action` 写“核本次临时台账，执行清理，定稿VER/index，再关案”。
+另一个教学设定中，旧客户端会解析 `Hello, ` 前缀。团队决定在旧客户端停用前保持此格式，已将兼容约束写入 readme，并建立一份决策草稿说明取舍。当前实现与测试通过，临时产物还有待处置。CHG 保持 `promoting`，`next_action` 指向本次清理与这份决策的定稿。
 
 ```bash
 recall next --json
@@ -41,6 +41,6 @@ recall route src/app.py
 recall audit --json
 ```
 
-预期：next显示收尾；读取关联CHG、真实文件和证据后完成剩余清单。已交付实现不用重复执行；已定稿历史不能覆盖，纠正另建记录。最终核index一致、next归零、本次working已清理。工具负责发现和校验，清理、文档晋升和关案由代理依已获授权逐项执行。
+预期 `next` 能找到待收尾任务。接手人沿同一 CHG 核对兼容用例和剩余产物，按已有授权完成清理并定稿这项仍有用途的决定。最后核对 `index`、`next` 和本次工作目录。
 
 示例回归：`python -m unittest discover -s tests -p test_recall_cli.py`，在临时副本中真跑CLI、个人模板状态转换及收尾检查，不修改这里的fixture。

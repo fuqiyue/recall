@@ -114,6 +114,8 @@
 
 ### 功能意图登记
 
+新写或实质修改功能时，在承载该功能的现行条款旁写一句退出判断，说明谁仍在使用、什么事件触发复核、看什么证据、核实后更新或移出哪些入口。条款在领域时，用本表“关联规则”定位。长期功能可写持续保留的依据及重审时机。
+
 | intent_id | 功能入口 | intent（服务的用户目标，一句话） | 流程位置 | 关联规则 | 代码锚点 | 来源 | last_verified |
 |---|---|---|---|---|---|---|---|
 | INT-YYYYMMDD-NNN | <命令/界面/API/文档入口> | ... | FLOW-001#2 | RULE-... | path/to/file; path/to/other | user:YYYY-MM-DD / user-confirmed:YYYY-MM-DD / code-derived / inferred | YYYY-MM-DD |
@@ -205,11 +207,11 @@
 |---|---|---|---|---|
 | unit | ... | ... | ... | test path/CI policy |
 
-每行只填一个 `test_level`：unit、component、contract、integration、e2e、migration 或 runtime；同一规则需要多个级别时拆成多行。这里只保留当前仍适用的验证义务、入口和权威证据位置。变更前/后对比和一次性结果放 `logic_change.md`、`logic_temp.md` 或最终 version 摘要；存在测试文件不等于测试通过，未执行必须写原因。
+每行按实际验证义务填写 `test_level`，可选 unit、component、contract、integration、e2e、migration 或 runtime。这里只保留当前适用的回归入口及其权威证据。一次性测试的结果写在原任务或已有验收日志，说明实测范围和未核实项。
 
 ## 有效决策索引
 
-完整索引见 [logic_version/index.md](logic_version/index.md)；本节只留最近 3 条（RULE-002），每条生效 VER 由相关规则行的"决策记录"列直接链接，`recall validate` 核查未被引用的生效记录。
+本节最多导航最近 3 条仍适用的决定。相关规则直接链接当前依据。仅供追溯的事项可从核验过的 Git 版本查回，完整的当前留存目录见[历史索引](logic_version/index.md)。
 
 | version_id | 决策摘要 | 关联规则 | 记录 |
 |---|---|---|---|
@@ -243,9 +245,9 @@ ADR（如有）登记在 `logic_version/index.md` 的"决策记录"表，由规�
 
 维护规则：
 
-- 仅保留已经生效的当前知识；尚未生效的内容进入所属账本（新任务入logic_changes，根change保留索引），已结束内容进入 `logic_version/records/`。`intent_summary` 只保留长期有效的提炼结果，并经 `intent_sources` 追溯；不要复制原始聊天、Plan 或 Spec。
+- 现行条款保留已生效行为及其长期意图。未完工作记录在任务正文，结束后按[晋升与关案](change-lifecycle.md#晋升与关案)处理一次性记录和必要的独立决策。
 - 功能对目标环境实际启用时，在同一受控发布变更中更新本文件、必要的 `VER-*` 和索引，再从 `logic_change.md` 关闭对应 CHG；不能让已激活行为长期只留在议案中。
-- 一句 why 用于理解规则目的，不等同于过程性思考；关键规则的完整取舍链接具体 ADR 或 VER。变更期间先在 `logic_change.md` 记录，关闭前再固化为 VER，不能让已关闭 CHG 成为唯一依据。
+- 关键规则的一句 why 配合解释该选择的具体 ADR 或 VER。已有决策仍能说明理由时复用其链接。普通执行或验收结论使用现有任务、测试或交付入口。
 - last_verified 表示已对照代码、测试或运行环境核实，不能仅因编辑文档而更新。`review_trigger` 必须包含 `interval:<Nd|Nw|Nm|Ny>` 或 `due:YYYY-MM-DD`；审计器会将 `last_verified` 与每条规则的 `last_reviewed` 视为到期基线，并在过期时报告漂移。
 - 发现新请求与旧需求、现行制度、活跃议案或已确认意图冲突时，先报告漂移并建立议案；若没有更高优先级指令或该精确影响面的唯一权威直接裁定，就列明新旧来源、具体矛盾、选项、影响和建议，向用户或授权决策方取得明确选择。代理不得自行决定哪一方覆盖另一方，也不要把猜测直接写成现行规则。
 - `scope_path` 为 `.`，`canonical_readme` 和 `canonical_change` 必须指向根文件；目录移动只更新范围登记和代码锚点。

@@ -23,10 +23,21 @@ def print_workspace(result):
         print(f"{title}：{'通过' if view['ok'] else '未通过'}；错误 {counts['error']}，提示 {counts['warning']}，进行中 {counts['info']}")
     pending = result.get("pending_cleanup", {})
     if pending and not pending["cleanup_complete"]:
-        print(f"集中待清理：{pending['count']} 项登记；清理未完成（见 logic_version/index.md）")
+        print(f"实物清理未完成，已登记 {pending['count']} 项。")
+    if pending.get("transaction_paths"):
+        print("历史精简仍有暂存路径。确认上次整理已停止并恢复访问后，可重试 recall compact --write。")
     shown = result["round_result"] or result["task_result"] or result
-    for finding in shown["findings"][:20]:
+    visible = shown["findings"][:20]
+    for finding in visible:
         print(f"  [{finding['severity']}] {finding['code']} {finding['path']}：{finding['message']}")
+    shown_paths = {finding["path"] for finding in visible}
+    other_paths = [path for path in pending.get("remaining_paths", []) if path not in shown_paths]
+    if other_paths:
+        print(f"全项目另有 {len(other_paths)} 个仍存在或未核实的路径：")
+        for path in other_paths[:20]:
+            print(f"  {path}")
+        if len(other_paths) > 20:
+            print("完整路径见 --json 的 pending_cleanup.remaining_paths。")
     if len(shown["findings"]) > 20 or result["other_findings"]:
         print("其余问题和全局归属见 --json；本次退出码只对应所选任务/轮次。" if result["task_result"] else "其余问题见 --json。")
 

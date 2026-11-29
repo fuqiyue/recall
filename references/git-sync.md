@@ -42,15 +42,23 @@
 
 `recall init` 只建 Git 管道，不生成文档内容。文档采用模块化渐进接入：接入时只建根骨架，存量模块登记为 `pending-docs`，此后按触发时机补全；AI 从代码扫描得出的描述标 `code-derived`，与用户确认的条目区分（[文档治理 RULE-016](../logic_domains/document-governance/logic_readme.md)）。步骤见[项目接入流程](project-onboarding.md)。
 
-## 先交付后提交的追加追溯
+<a id="先交付后提交的追加追溯"></a>
 
-定稿时尚无实施提交，应诚实写 `after_commit: none` 并保留测试/文件校验等现有证据。它不是hook占位符，后续不能把原不可变记录改成SHA。
+## 先交付后提交的追溯
 
-真正提交后，先核该commit包含实际交付，再用 `recall new "追加已交付变更的提交关联" "commit-link"` 创建新的勘误记录。填 `status: correction`、`corrects: VER-原记录ID`、`after_commit: 实施提交SHA`，说明核对的文件与验证证据，保留原记录。按正常清理/定稿顺序设immutable:true并登记全量index；无CHG的简单补链将需求三字段填none，有CHG则保全原字段。
+定稿时尚无实施提交，就写 `after_commit: none` 并记录已有验证。后续需要查提交号时，保留定稿原文，先查现有 Git 证据。将下列占位文字换成本项目的文件名、路径和候选提交号。
 
-`validate` 仅接受已归档且SHA在项目中有效的追加证据；活跃草稿、自指、不存在的目标或无效SHA均不能替代原记录的提交关联。`query commit` 可同时找到勘误及被补链的原决策。尚未提交时保留“未关联Git commit”提示，不把计划提交说成已发生。
+```bash
+git log --all --fixed-strings --grep="Ref: logic_version/records/<实际文件名>.md" --format="%H %s"
+git log --all --oneline -- <实际实现路径>
+git show <候选提交号> -- <实际实现路径> <对应测试路径>
+```
 
-需要手动提交时，一次命令同时写标题与Ref，例如：
+`Ref:` 和路径用于定位候选，核对差异后才能把代码或测试归到某次提交。仅包含归档文件的提交能证明文档何时入库。确认功能上线还要查发行或部署证据。普通查询在答复或已有任务里给出核实的 SHA 即可。
+
+重要事实发生纠正，或明确要求将后续提交关联作为独立审计证据时，再建一份 `status: correction` 记录。用 `corrects` 指向原 VER，说明新增事实及其依据，能核实实施提交时填 `after_commit`。`validate` 核对目标和提交，`recall query commit <提交号>` 可从有效勘误找到关联的原记录。
+
+已有独立 VER 且本次提交包含相应实施时，可在提交说明写入 Ref。
 
 ```bash
 git commit -m "feat: 描述本次变更" -m "Ref: logic_version/records/<实际文件名>.md"

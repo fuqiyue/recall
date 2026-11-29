@@ -5,7 +5,7 @@ import json
 import re
 from collections import Counter
 
-from recall_common import CHANGE_ID_PATTERN, change_ledgers, find_project_root
+from recall_common import CHANGE_ID_PATTERN, change_ledgers, find_project_root, update_locked_file
 
 
 EMPTY = {"", "none", "unknown", "not-specified", "n/a", "-"}
@@ -140,6 +140,9 @@ def render(data):
             print(f"  {item['id']} {item['title']} [{item['path']}]")
             print(f"    依据：{item['reason']}")
             action = item.get('next_action', '')
+            if (group == "收尾" and action == "none" and item.get("cleanup_disposition") == "delete"
+                    and item["path"].startswith("logic_changes/")):
+                action = f"用 recall cleanup \"{item['path']}\" 核对已标记的正文和原目录"
             print(f"    下一步：{action if meaningful(action) else '阅读任务正文，补充具体剩余动作'}")
             if group == "阻塞":
                 print(f"    执行者：{item.get('owner') or '未记录'}；复查：{item.get('review_due') or '未记录'}")
@@ -162,26 +165,66 @@ def bulletin(items):
     return "\n".join(lines)
 
 
-def index_update(root, data):
-    """Prepare a bounded update; never replace free-form discussion sections."""
-    if any(w.startswith("重复 ID") for w in data["warnings"]):
-        raise ValueError("重复 ID；请先消除歧义，公报未写入")
-    path = root / "logic_change.md"
-    text = path.read_text(encoding="utf-8")
+def bulletin_bounds(text):
     section = re.search(r"^## 活跃议案索引[^\n]*\n(?P<body>.*?)(?=^## |^---\s*$|\Z)", text, re.M | re.S)
     if not section:
         raise ValueError("缺少根公报节；请先使用账本模板建立节与表头")
     table = re.search(r"^\|[^\n]*\n(?:\|[^\n]*(?:\n|$))+", section.group("body"), re.M)
     if not table or [c.strip() for c in table.group().splitlines()[0].split("|")] != [c.strip() for c in HEADER.split("|")]:
         raise ValueError("公报表头不明确；保留原文，未写入")
-    start = section.start("body") + table.start()
-    end = section.start("body") + table.end()
+    return section.start("body") + table.start(), section.start("body") + table.end()
+
+
+def index_update(root, data):
+    """Prepare a bounded update; never replace free-form discussion sections."""
+    if any(w.startswith("重复 ID") for w in data["warnings"]):
+        raise ValueError("重复 ID；请先消除歧义，公报未写入")
+    path = root / "logic_change.md"
+    text = path.read_text(encoding="utf-8")
+    start, end = bulletin_bounds(text)
     updated = text[:start] + bulletin(data["items"]) + "\n" + text[end:]
     local_count = sum(i["kind"] == "change" and i["path"] == "logic_change.md" for i in data["items"])
     # Only the root document-control field; never alter CHG metadata.
     prefix, rest = updated.split("## 议案规则", 1)
     prefix = re.sub(r"^- active_changes:.*$", f"- active_changes: {local_count}", prefix, flags=re.M)
     return path, text, prefix + "## 议案规则" + rest
+
+
+def write_bulletin(path, original, updated):
+    def replace(data):
+        current = data.decode("utf-8")
+        if original != current and original != current.replace("\r\n", "\n").replace("\r", "\n"):
+            raise ValueError("账本已变化，请重试；未写入")
+        return updated.encode("utf-8")
+    update_locked_file(path, replace)
+
+
+def refresh_cleanup_bulletin(root, original_path, *, write=True):
+    """Find a retired body's derived row and optionally remove it on this retry."""
+    from workspace_paths import project_path
+    path = project_path(root, "logic_change.md")
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        return False
+    link = f"]({original_path}#"
+    if link not in text:
+        return False
+    start, end = bulletin_bounds(text)
+    rows = text[start:end].splitlines(keepends=True)
+    kept = []
+    for row in rows:
+        cells = row.strip().strip("|").split("|")
+        if len(cells) != 8 or link not in cells[6]:
+            kept.append(row)
+    if len(kept) == len(rows):
+        return False
+    source = project_path(root, original_path)
+    if source.exists() and any(label == original_path for label, _ in change_ledgers(root)):
+        raise ValueError(f"该路径再次出现活跃正文，请核对：{original_path}")
+    if write:
+        write_bulletin(path, text, text[:start] + "".join(kept) + text[end:])
+    return True
 
 
 def main(args=None, command="next"):
@@ -198,9 +241,7 @@ def main(args=None, command="next"):
     path, original, updated = index_update(root, data)
     changed = original != updated
     if options.write and changed:
-        if path.read_text(encoding="utf-8") != original:
-            raise ValueError("账本已变化，请重试；未写入")
-        path.write_text(updated, encoding="utf-8", newline="\n")
+        write_bulletin(path, original, updated)
     result = {"consistent": not changed, "written": bool(options.write and changed), "bulletin": bulletin(data["items"])}
     print(json.dumps(result, ensure_ascii=False, indent=2) if options.json else
           ("公报已更新" if result["written"] else "公报一致" if not changed else "公报待更新（recall index --write）") + "\n" + result["bulletin"])

@@ -236,12 +236,10 @@ def _coordination_entries(
             issues.append(
                 f"{change_id}:invalid-history-retention:{history_retention}"
             )
-        if (
-            check_history
-            and (values.get("recall_route") or [""])[0] == "high"
-            and history_retention != "full"
-        ):
-            issues.append(f"{change_id}:high-route-needs-full-history-retention")
+        # RULE-002/003：personal high-risk changes default to compact history;
+        # full retention is an explicit audit/recovery choice, not a route
+        # consequence.  This keeps the history policy separate from analysis
+        # depth while preserving the existing decision-record gate for full.
         if history_retention == "full" and decision_record != "required":
             issues.append(f"{change_id}:full-history-needs-required-decision-record")
         if history_retention in {"compact", "full"} and status in implementation_statuses:

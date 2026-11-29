@@ -1,6 +1,6 @@
 # logic_version/index.md 模板
 
-这是项目根集中不可变决策记录和临时工作区的检索目录，不是当前制度。只登记记录位置和最小摘要；默认 Recall 不加载全部目标文件。
+本索引供项目按需查阅当前保留的决策。每份独立记录登记位置和一句摘要。旧记录经核对当前用途、引用与 Git 可恢复性后，可连同对应索引行退出工作区。
 
 ~~~markdown
 # Logic Version Index
@@ -26,7 +26,7 @@
 |---|---|---|---|---|---|
 | VER-... | CHG-... | working/ready-to-promote | ... | YYYY-MM-DD | [logic_temp.md](working/logic_version-.../logic_temp.md) |
 
-closed/discarded 的临时记录不得长期留在 working；完成后删除该行，并由不可变决策记录记载清理结果。
+旧格式临时任务完成时，清理对应的 working 资料和临时索引行。确需独立留档的决定在同一 VER 简记清理结果。
 
 ## 决策记录
 
@@ -42,7 +42,7 @@ closed/discarded 的临时记录不得长期留在 working；完成后删除该�
 
 ## 读取策略
 
-- 日常读取根 `logic_readme.md` 和根 `logic_change.md`，不默认读取本目录。
+- 日常读取根 `logic_readme.md` 和根 `logic_change.md`，不默认读取本目录；当前规则所需记录按链接按需读取。
 - 先根据 CHG-ID、VER-ID、ADR、范围或日期定位，再读取单条记录。
 - `logic_temp.md` 只在当前 CHG-ID 明确引用且确需协调时读取，不能替代议案。
 - 默认不读取 backups 内容；只有恢复或核验明确要求时读取 manifest 和必要文件。

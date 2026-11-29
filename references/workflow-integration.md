@@ -21,7 +21,7 @@ Recall 管理的是“当前代码应遵守什么、为何如此、变更尚未�
 - 产品需求/设计任务若由 Spec 管理，Spec 是该关注点的完整正文；Recall 只留引用和与运行逻辑有关的提炼。
 - 长期产品或技术约束若由 Steering 管理，根 `logic_readme.md` 必须写明它的路径、负责范围和优先级；相同约束不再重复成两段正文。
 - 当前运行逻辑、公共契约、代码锚点和验证义务仍由 `logic_readme.md` 管理。
-- 活跃决策仍由 `logic_change.md` 管理；关闭后的原因由 `VER-*`/ADR 管理。
+- 活跃任务由 `logic_change.md` 管理。结束时按根 RULE-003 判断是否需要独立的 VER 或 ADR。
 
 “一个关注点一处权威”不等于“整个项目只有一个文件”。它避免的是同一规则在 Plan、Spec、Steering 和 Recall 中分别被悄悄改写。
 
@@ -39,10 +39,10 @@ Recall 的根文档模型默认适合单人或低并发小团队。`logic_change
 1. 在 CHG 的 `intent_source_refs` 指向外部 Plan、Spec、Steering 或任务来源。
 2. 写 `intent_digest`、`intent_non_goals`、`intent_constraints`、`intent_acceptance`，并标明 `intent_status`。没有给出的信息写 `not-specified`，不要猜测补全。
 3. 若外部工件与当前 `logic_readme.md` 冲突，先核对已声明的权威范围和优先级。若更高优先级当前指令或该精确影响面的唯一权威没有直接给出唯一结论，就向当前用户或授权决策方列出新旧来源、具体矛盾、可行选项、主要影响和建议，取得明确选择后再更新同一 CHG 的 `proposal_revision`；代理不得自行选择哪一处覆盖另一处。可由代码、Schema 或运行证据客观核实的事实先调查。
-4. 代码生效时，把当前规则更新到 `logic_readme.md`；把最终来源引用和提炼固化到 `VER-*`，需要长期跨范围约束时再创建 ADR。
+4. 代码生效时，在所属 `logic_readme.md` 更新当前行为与验证入口。外部来源仍有持续用途时引用原件。按[归档保全](change-lifecycle.md#归档保全)判断重要选择是否需要独立 VER 或跨范围 ADR。
 5. 外部 Spec/Steering 后续变更不会回写旧 VER。它若影响当前规则，创建或更新新的 CHG 并重新核对基线。
 6. 对需要保留历史的中等/高风险变更，为采纳的意图分配 `INT-*`，并维护 `INT -> RULE -> test:<path#anchor> -> VER` 链；简单修复不为格式强行建链。
-7. `TOPIC-ID` 结束时，在最后一个相关 CHG 的 `VER-*` 保存共享背景、约束、讨论引用和最终结论，再从活跃账本移除主题。
+7. 主题结束时，把仍有效的约束和结论并入所属现行文档，再从活跃账本移除主题。确需保留决策时，在同一 VER 保全其背景和来源。
 8. 外部来源或依赖更新属于事件复查信号；同时用 `interval`/`due` 让规则具备可计算的新鲜度。只有真实重新核验后才更新 `last_verified`，不得靠编辑动作续期。
 
 ## Plan 模式对接
@@ -54,9 +54,9 @@ Recall 的根文档模型默认适合单人或低并发小团队。`logic_change
 | 规划前的只读探索 | 默认上下文读取：`logic_readme.md`（含功能意图与用户流程）→ `logic_change.md` → `recall route` 命中的领域文档 → 代码/测试 |
 | 计划中的需求拆解与影响范围 | 中等/高风险通道要求的修改计划；CHG 的 `raw_request` / `decomposition` / `fit_analysis` |
 | 用户批准计划 | 该 CHG 当前 `proposal_revision` 的决策确认（`decision_ref: plan-approved:YYYY-MM-DD`） |
-| 计划执行完成 | 更新 `logic_readme.md` 受影响章节；`compact`/`full` 固化 `VER-*` |
+| 计划执行完成 | 更新受影响的现行规则，清理过程材料；有持续用途的决定按约定留档 |
 
-时序约束：规划阶段只读，不写 `logic_change.md`；批准后、动代码前，按通道落盘——`simple` 直接实施不留痕，`medium`/`high` 先把计划的拆解结论写入 CHG 再实施。批准的 plan 是决策确认的载体，不是当前制度；会话结束后能追溯的只有 CHG/VER 中的提炼。
+规划阶段只读。计划获准后，simple 直接实施，medium/high 在实施前把需求拆解写入同一 CHG。关闭时用现行规则、已采纳的 Spec、已有提交或实际交付结果承接仍有用途的内容。
 
 ## 典型组合
 
@@ -67,7 +67,7 @@ Recall 的根文档模型默认适合单人或低并发小团队。`logic_change
 CHG: intent digest + impact + proposal revision
              |  accepted and verified
              +--> logic_readme: current effective behavior
-             +--> VER / ADR: immutable rationale and source digest
+             +--> VER / ADR, when needed: enduring decision and source
 ```
 
 对简单隔离修复，不必制造 CHG 或外部链接；只读取相关规则、代码和测试，并在交付中说明 `docs_impact`。当请求、约束或方案需要跨会话复用、协调或审计时，才建立上述关联。

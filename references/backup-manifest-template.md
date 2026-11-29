@@ -1,6 +1,6 @@
 # 集中备份 manifest 模板
 
-只在确需保存 Git 之外的原文件快照时使用。目录固定为项目根 `logic_version/backups/YYYYMMDD-HHMMSS-<CHG-ID>/`，并在其中创建 `manifest.md`；不能在模块代码旁散落 backup/old/v1-copy。
+先按[生成前用途判断](workspace-tasks.md#生成前判断用途)核现有恢复来源；compact 默认不创建备份，也不保留旧 readme、源码、运行数据或大附件副本。只在明确审计/恢复用途且 Git 或外部备份不足时使用，不因采用 Recall 或进入 high 通道自动创建备份。项目业务备份沿其既有合同和位置，不再复制一份到 Recall。确属 Recall 的必要快照集中于项目根 `logic_version/backups/YYYYMMDD-HHMMSS-<CHG-ID>/`，并创建 `manifest.md`；不能在模块代码旁散落 backup/old/v1-copy。
 
 ~~~markdown
 # Backup Manifest

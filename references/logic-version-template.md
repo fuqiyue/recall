@@ -1,6 +1,6 @@
 # logic_version 不可变变更留档模板（唯一模板）
 
-每个已结束且需要保留修改事实与必要理由的变更生成一份不可变文件，集中放在项目根
+当重要选择仍影响现行规则，或有须独立保存的审计、恢复及唯一依据时，用本模板记录在项目根
 `logic_version/records/`。机器 ID 固定为 `VER-YYYYMMDD-NNN`；文件 slug 固定为
 `logic_version-YYYYMMDD-NNN-<scope>`。由关联CHG追踪的未完成文件是草稿，尚未归档；完成清理并定稿后语义内容不可静默改写（INV-003：
 唯一合法变更是受管理 hook 对 `after_commit` 占位符的一次性回填，RULE-013）。
@@ -14,12 +14,13 @@
 - **文字说明记录修改** - 改了什么、必要理由、取舍与验证结果
 - **现行规则归入 readme** - 本记录仅供留档；日常修改的历史读取边界见 RULE-003
 - **通过 commit hash 关联** - 文档 ↔ 代码双向追溯
+- **默认 compact** - 不复制旧 readme、源码、运行数据、逐轮全文或大附件；旧版本由 Git 历史承接
 
 ---
 
 ## 快速模板
 
-`personal` 治理模式（个人/小团队）的默认记录结构。
+需要独立留档的 `personal` 项目使用以下 compact 结构。普通执行按[晋升与关案](change-lifecycle.md#晋升与关案)收尾。
 早建文件保持 `immutable: false`，创建后补关联 `change_id`、`proposal_revision` 和CHG中的同一 `version_slug`；关联的活跃CHG是草稿依据。清理事实齐备后设 `immutable: true` 并登记索引，才作为已归档记录。既有未标immutable的历史仍按已归档处理。
 本块内不要嵌套 ``` 代码围栏：`scripts/create_ver.py` 以第一个独立的 ``` 行为块结束标记。
 
@@ -32,6 +33,7 @@
 - version_slug: logic_version-YYYYMMDD-NNN-<scope>
 - status: effective
 - immutable: false
+- history_retention: compact
 - date: YYYY-MM-DD
 - change_id: none
 - before_commit: <before-commit-hash>
@@ -40,7 +42,7 @@
 ## 为什么做这个决策？
 
 **背景**：
-<为什么需要这次修改？遇到了什么问题？>
+<为什么需要这次修改？遇到了什么问题？用一段短摘要说明。>
 
 **用户需求/反馈**：
 <来自用户的具体诉求，引用原话或 issue>
@@ -52,7 +54,7 @@
 
 ## 决策过程
 
-**方案 A**：<描述>（优点 / 缺点 / 复杂度：低-中-高）
+**方案 A**：<描述>（优点 / 缺点 / 复杂度：低-中-高；只保留影响决策的摘要）
 
 **方案 B**：<描述>（优点 / 缺点 / 复杂度：低-中-高）
 
@@ -120,7 +122,7 @@ recall new "添加暗色模式支持" "add-dark-mode" --project /path/to/project
 
 ---
 
-先交付后提交且已定稿的记录，通过[追加追溯](git-sync.md#先交付后提交的追加追溯)补链，不能覆盖原记录的 `after_commit: none`。
+定稿后的 `after_commit: none` 保留交付时的事实。日常查证可从已有提交的 `Ref:`、改动内容与测试核对关联，详细步骤及独立勘误适用条件见[Git 追溯](git-sync.md#先交付后提交的追加追溯)。
 
 ## 字段说明（最小集）
 
@@ -188,7 +190,7 @@ recall new "添加暗色模式支持" "add-dark-mode" --project /path/to/project
 - topic_final_conclusion: <主题关闭时最终结论；topic_id=none 填 none>
 - changed_by: <最终实际修改人或代理；change_id 非 none 时必填>
 - recall_route: simple | medium | high | none
-- history_retention: compact | full
+- history_retention: compact | full（personal 默认 compact；full 需明确审计/恢复用途）
 - runtime_state: <关闭时实际 not-implemented/implemented-unmerged/merged-not-deployed/deployed-guarded/deployed-active>
 - runtime_environments: <关闭时实际环境；没有填 none>
 - feature_flag: <关闭时开关状态；没有填 none>
@@ -258,7 +260,7 @@ recall new "添加暗色模式支持" "add-dark-mode" --project /path/to/project
 - compatibility: ...
 - migration: ...
 - runtime_data_evidence: <前后 schema/计数/校验/重建结果或 none>
-- backup_reference: <外部备份标识或 logic_version/backups 路径；无则 none>
+- backup_reference: <外部备份标识；compact 默认 none，不把大附件放入 Recall>
 - rollback: ...
 - rollback_or_restore_verified: yes | no | not-applicable + 证据
 - temporary_structure_removed: yes | no | not-applicable
@@ -296,17 +298,16 @@ recall new "添加暗色模式支持" "add-dark-mode" --project /path/to/project
 
 ## 维护规则
 
-- 每次结束事件单独建文件；同一任务多轮修订归入该文件，不逐轮创建 VER，也不把所有任务历史追加到一份巨型台账。
+- 同一长期决策及必要的修订、验证归入同一记录。例行执行和反复验收的结果由现有任务或交付入口承接。
 - `decision_record: required` 时，`decision_state: confirmed` 必须绑定 `proposal_revision`，并且代码语义审查必须 `passed`；未实施即拒绝/取消时可以标记 `not-confirmed` 或 `not-applicable`，但要在最终议案快照说明原因。
 - `decision_record: required` 时，`intent_source_refs`、`intent_digest`、`intent_status`、`intent_distilled_by` 和 `intent_distilled_at` 必须可审计；`inferred` 或 `mixed` 不可写成用户已确认的要求。
-- `governance_mode: personal` 允许 `semantic_reviewed_by: self`，但 `governance_ref` 与 `after_commit`/发布证据必须能追溯。`collaborative` 的有效高风险记录必须有非 `changed_by` 的通过性语义审查人、执行级 PR/CI/审批引用和可追溯治理证据；模板和审计只能核对证据，不能替代该平台的权限执行。
+- `governance_mode: personal` 允许 `semantic_reviewed_by: self`，按实际治理来源和已有验证注明可核事实。`collaborative` 的有效高风险记录保留非实施者的语义审查以及执行级 PR/CI/审批依据。
 - `topic_id` 非 none 时，四个 `topic_*` 字段必须完整保存主题共享背景、约束、讨论来源和最终结论，不能只留下 TOPIC-ID。
 - `intent_traceability` 使用稳定的 `INT -> RULE -> test -> VER` 四段链；它是复杂变更的追踪索引，不保存原始提示词或隐藏推理。
 - `recall_route` 保留本次采用的分析深度。高风险记录应列出全部 `promoted_rule_ids`，使后续从现行规则可以反向找到本记录；普通局部改动可填 `none`。
-- 勘误通过新建 `status: correction` 的记录完成；新记录指向原记录，原记录保持不可变，集中索引同时列出两者。
-- 这是变更留档，现行规则由所属 readme 完整表达；不保存旧源码、旧 README 或运行数据副本。旧源码交给 Git；确需快照时进入根 `logic_version/backups/`。
-- 未建CHG的格式化、变量改名或无制度影响的simple修改不生成记录；已有CHG按RULE-025保全精简历史。
+- 有证据的重要事实更正或明确的独立审计要求可用 `status: correction`，由 `corrects` 指向定稿原件。追溯时保留所需的原件和更正。
+- 这是 compact 变更留档，现行规则由所属 readme 完整表达；默认不保存旧源码、旧 README、运行数据或大附件副本。旧版本交给 Git；只有明确审计/恢复用途的 full 记录才进入根 `logic_version/backups/`，并写清退出条件。
 
 ## 已归档记录的格式补充
 
-原记录缺标准章节或可核实控制字段时，另建符合本模板的记录：status: correction、immutable: true、corrects: 原VER-ID，并用corrected_record_sha256绑定原文件的完整字节SHA256。正文用一个 `recall-schema-supplement` 围栏保存补充字段和章节；补充描述只引用实际来源，不补造当时验证或实施日期。校验器核纠正记录自己的完整schema、唯一目标和原SHA后，仅将此块用于原记录的格式检查。错目标、原字节变化、草稿或缺少自身章节均报错；原记录、业务事实和原提交证据不改写。正常记录及提交关联仍沿原有校验。
+旧记录缺后来新增的标准章节或字段时，保留真实缺口。已有材料足以支持的新事实需要独立勘误，或明确的审计要求补充旧档时，可另建 `status: correction`、`immutable: true` 的记录，用 `corrects` 标识原件，并用 `corrected_record_sha256` 绑定原件字节。在单个 `recall-schema-supplement` 围栏中写有来源的补充内容。校验器核对勘误自身、唯一目标和原件指纹后，才将这些内容用于原件的格式检查。

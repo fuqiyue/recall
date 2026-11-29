@@ -154,7 +154,8 @@ class GitSyncTests(unittest.TestCase):
 
     def test_internal_commit_guard_short_circuits_hook(self):
         """内部提交触发的嵌套 hook 直接退出，防止递归。"""
-        with patch.dict(os.environ, {git_sync.INTERNAL_COMMIT_ENV: "1"}):
+        # Simulate the hook flag without rewriting inherited Windows Git environment values.
+        with patch.object(git_sync.os, "environ", {**os.environ, git_sync.INTERNAL_COMMIT_ENV: "1"}):
             with patch.object(git_sync, "sync_repository") as sync:
                 self.assertEqual(git_sync.main(["--post-commit"]), 0)
                 sync.assert_not_called()
@@ -332,6 +333,30 @@ class GitSyncTests(unittest.TestCase):
 
             self.assertIn("占位符", buffer.getvalue())
             self.assertFalse(any(c[:1] == ["commit"] for c in calls))
+
+    def test_explicit_ref_respects_none_on_final_records(self):
+        cases = (
+            ("- immutable: true\n- after_commit: none\n```md\n- after_commit: _待填写_\n```", False),
+            ("- commit: none", False),  # Legacy final record without an immutable field.
+            ("- immutable: false\n- after_commit: none", True),
+            ("- immutable: true\n```md\n- after_commit: none\n```", True),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            relative = "logic_version/records/logic_version-20261129-001-check.md"
+            record = root / relative
+            record.parent.mkdir(parents=True)
+            for fields, warn in cases:
+                with self.subTest(fields=fields):
+                    original = (fields + "\n").encode("utf-8")
+                    record.write_bytes(original)
+                    results = [(True, f"abc1234\nRef: {relative}", ""), (True, "", "")]
+                    with patch.object(git_sync, "run_git", side_effect=results) as git:
+                        with contextlib.redirect_stdout(io.StringIO()) as output:
+                            self.assertTrue(git_sync.backfill_after_commit(root))
+                    self.assertEqual("占位符" in output.getvalue(), warn)
+                    self.assertEqual(record.read_bytes(), original)
+                    self.assertFalse(any(call.args[0][0] in {"add", "commit"} for call in git.call_args_list))
 
     def test_recall_new_record_is_backfilled_end_to_end(self):
         """端到端：recall new 生成记录 → 带 Ref 提交 → 占位符被真实回填。"""

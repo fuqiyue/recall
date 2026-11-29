@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from pending_cleanup import PENDING_ROOT, check_pending_cleanup
 from task_context import snapshot, index_update
+from task_cleanup import cleanup
 from route_docs import build_plan
 from workspace_check import check_workspace
 from recall_audit.archive import _collect_archive_layout_issues
@@ -59,6 +60,12 @@ class PendingCleanupTests(unittest.TestCase):
 
     def codes(self):
         return {f["code"] for f in check_pending_cleanup(self.root)["findings"]}
+
+    def register_ver(self):
+        index = self.root / "logic_version/index.md"
+        row = ("\n## 不可变决策记录\n| version_id | status | path |\n|---|---|---|\n"
+               f"| VER-20261025-001 | effective | [record]({self.archive.removeprefix('logic_version/')}) |\n")
+        index.write_text(index.read_text(encoding="utf-8") + row, encoding="utf-8")
 
     def test_preserved_move_exits_active_routes_but_reports_cleanup_debt(self):
         parked = self.prepare()
@@ -126,6 +133,82 @@ class PendingCleanupTests(unittest.TestCase):
         self.prepare()
         result = check_pending_cleanup(self.root, max_entries=1)
         self.assertIn("incomplete-pending-cleanup-scan", {f["code"] for f in result["findings"]})
+
+    def test_empty_leaf_paths_ancestors_and_unreadable_pending_folder(self):
+        from workspace_paths import scan_entries
+        base = self.root / PENDING_ROOT
+        leaf = base / "one" / "two"
+        other = base / "other"
+        leaf.mkdir(parents=True)
+        other.mkdir()
+        def deny_other(path, budget):
+            if path == other:
+                raise PermissionError("folder cannot be read")
+            return scan_entries(path, budget)
+        with patch("pending_cleanup.scan_entries", side_effect=deny_other):
+            result = check_pending_cleanup(self.root)
+        by_code = {}
+        for item in result["findings"]:
+            by_code.setdefault(item["code"], set()).add(item["path"])
+        self.assertEqual(by_code["empty-pending-cleanup"], {PENDING_ROOT + "/one", PENDING_ROOT + "/one/two"})
+        self.assertEqual(by_code["incomplete-pending-cleanup-scan"], {PENDING_ROOT + "/other"})
+        self.assertFalse(result["cleanup_complete"])
+
+    def test_partial_ownership_scan_preserves_known_receipt_but_cannot_retire(self):
+        parked = self.prepare()
+        parked.rename(self.root / self.source)
+        self.row["path"] = self.source
+        self.save_index()
+        result = check_pending_cleanup(self.root, candidates=[], discovery_complete=False)
+        self.assertEqual(result["items"], [self.row])
+        self.assertFalse(result["retired_paths"])
+        self.assertIn(self.source, {f["path"] for f in result["findings"]})
+        self.assertFalse(result["cleanup_complete"])
+
+    def test_retry_from_original_path_handles_legacy_frozen_copy_and_stale_index(self):
+        preserved = self.prepare()
+        self.assertFalse(cleanup(self.root, self.source, True)["cleanup_complete"])
+        self.assertTrue(preserved.is_file())
+        self.register_ver()
+        with patch("task_cleanup.update_register", side_effect=PermissionError("index is read-only")):
+            stopped = cleanup(self.root, self.source, True)
+        self.assertFalse(preserved.exists())
+        self.assertFalse(stopped["cleanup_complete"])
+        self.assertEqual(stopped["remaining"][0]["path"], "logic_version/index.md")
+        self.assertTrue((self.root / self.archive).is_file())
+        self.assertTrue(cleanup(self.root, self.source, True)["cleanup_complete"])
+        self.assertTrue(check_pending_cleanup(self.root)["cleanup_complete"])
+
+    def test_retry_in_place_legacy_preserves_unexpected_or_changed_document(self):
+        parked = self.prepare()
+        parked.rename(self.root / self.source)
+        self.row["path"] = self.source
+        self.save_index()
+        self.register_ver()
+        (self.root / self.source).write_text(self.body + "new work\n", encoding="utf-8")
+        self.assertFalse(cleanup(self.root, self.source, True)["cleanup_complete"])
+        self.assertTrue((self.root / self.source).is_file())
+        (self.root / self.source).write_text(self.body, encoding="utf-8")
+        self.assertTrue(cleanup(self.root, self.source, True)["cleanup_complete"])
+        self.assertTrue((self.root / self.archive).is_file())
+
+    def test_fenced_sample_cannot_certify_actual_archive_or_original_identity(self):
+        parked = self.prepare()
+        self.register_ver()
+        archive = self.root / self.archive
+        good = archive.read_text(encoding="utf-8")
+        archive.write_text("```markdown\n" + good + "```\n", encoding="utf-8")
+        self.assertIn("invalid-pending-cleanup", self.codes())
+        self.assertFalse(cleanup(self.root, self.source, True)["cleanup_complete"])
+        self.assertTrue(parked.is_file())
+        archive.write_text(good, encoding="utf-8")
+        parked.write_text("```markdown\n" + self.body + "```\n", encoding="utf-8")
+        self.row["sha256"] = hashlib.sha256(parked.read_bytes()).hexdigest()
+        self.save_index()
+        self.register_ver()
+        self.assertIn("invalid-pending-cleanup", self.codes())
+        self.assertFalse(cleanup(self.root, self.source, True)["cleanup_complete"])
+        self.assertTrue(parked.is_file())
 
     def test_in_place_retirement_preserves_bytes_but_excludes_only_that_task(self):
         parked = self.prepare()

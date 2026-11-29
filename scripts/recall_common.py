@@ -15,6 +15,7 @@ conflicts 根查找都属此类）：
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -32,6 +33,37 @@ ROOT_MARKER = "logic_readme.md"
 # slug 型议案的三字段检查静默跳过（2026-09-03 eduai 实测）。
 CHANGE_ID_PATTERN = r"CHG-[A-Za-z0-9][A-Za-z0-9-]*"
 CHANGE_ID_RE = re.compile(rf"^{CHANGE_ID_PATTERN}$", re.IGNORECASE)
+
+
+def update_locked_file(path: Path, transform) -> None:
+    """Apply a byte-to-byte edit to an existing document under an OS file lock."""
+    with path.open("r+b") as stream:
+        # Closing the descriptor releases the lock, including on failure.
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 0x7fffffff)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        original = stream.read()
+        updated = transform(original)
+        if updated == original:
+            return
+        current = os.fstat(stream.fileno())
+        if current.st_nlink != 1 or not os.path.samestat(current, path.stat()):
+            raise ValueError(f"文件有其他链接或已被替换，请重新核对：{path.name}")
+        stream.seek(0)
+        try:
+            stream.write(updated)
+            stream.truncate()
+            stream.flush()
+            os.fsync(stream.fileno())
+        except OSError:
+            stream.seek(0)
+            stream.write(original)
+            stream.truncate()
+            stream.flush()
+            raise
 
 
 def estimate_tokens(text: str) -> int:
@@ -105,6 +137,40 @@ def run_git(
         (result.stdout or "").rstrip(),
         (result.stderr or "").rstrip(),
     )
+
+
+def _git_bytes(args, *, cwd, timeout, data=None, env=None):
+    try:
+        result = subprocess.run(
+            ["git", *args], cwd=cwd, env=env, input=data, timeout=timeout,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def read_git_blob(ref: str, *, cwd: Path, timeout: int = 60) -> Optional[bytes]:
+    """Read a Git blob verbatim for proof that depends on exact UTF-8 source."""
+    return _git_bytes(["cat-file", "blob", ref], cwd=cwd, timeout=timeout)
+
+
+def read_local_git(cwd: Path, *args: str, data: bytes | None = None, timeout: int = 60) -> Optional[bytes]:
+    """Binary I/O for read-only queries against the specified local worktree.
+
+    NUL-delimited paths, batch input and raw file contents need byte-preserving
+    I/O. A caller's Git directory, temporary index or promisor remote must not
+    substitute for objects available in the intended checkout.
+    """
+    env = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_NAMESPACE",
+                 "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                 "GIT_INDEX_FILE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE"):
+        env.pop(name, None)
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    return _git_bytes(args, cwd=cwd, timeout=timeout, data=data, env=env)
 
 
 def describe_git_failure(error: str, operation: str = 'Git 检查') -> str:
@@ -310,7 +376,7 @@ def inherited_modules(root: Path) -> List[InheritedModule]:
     return modules
 
 
-def change_ledgers(root: Path) -> List[Tuple[str, Path]]:
+def change_ledgers(root: Path, *, task_files=None) -> List[Tuple[str, Path]]:
     """根公报、存量领域账本与 logic_changes/*/logic_change.md；只返回现有文件。"""
     ledgers: List[Tuple[str, Path]] = []
     root_change = root / "logic_change.md"
@@ -319,6 +385,8 @@ def change_ledgers(root: Path) -> List[Tuple[str, Path]]:
     for domain in registered_domains(root):
         if domain.change is not None and domain.change.exists():
             ledgers.append((f"{domain.scope_path}/logic_change.md", domain.change))
-    from workspace_paths import task_ledgers
-    ledgers.extend(task_ledgers(root))
+    if task_files is None:
+        from workspace_paths import task_ledgers
+        task_files = task_ledgers(root)
+    ledgers.extend(task_files)
     return ledgers

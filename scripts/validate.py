@@ -24,10 +24,6 @@ from recall_common import (
     unpushed_commit_count,
 )
 
-# 决策记录文件名：logic_version-YYYYMMDD-NNN-<scope>.md
-RECORD_NAME_RE = re.compile(
-    r'^logic_version-(\d{8})-(\d{3})-.+\.md$', re.IGNORECASE
-)
 
 # 规则定义行（当前制度表格里以 RULE-ID 开头的行）；正文引用不算定义
 RULE_DEF_RE = re.compile(r'^\|\s*(RULE-\d{3})\s*\|')
@@ -60,11 +56,14 @@ INACTIVE_RECORD_STATUSES = {'rejected', 'cancelled', 'rolled-back'}
 DRIFT_WARNING_THRESHOLD = 10
 
 from record_context import (
-    COMMIT_PATTERNS, active_change_controls, commit_corrections,
-    record_commit_hash, version_record_state,
+    COMMIT_PATTERNS, RECORD_NAME_RE, active_change_controls, commit_corrections,
+    record_commit_hash, unique_archived_records, version_record_state,
 )
+from compact_history import CURRENT_INDEX, TRACE_TITLE, build_plan, lines_with_context
+from requirement_evidence import verified_requirement_supplements
 from task_context import unfenced
-from recall_audit.textutil import control_values, markdown_table_rows
+from recall_audit.constants import MARKDOWN_LINK_RE
+from recall_audit.textutil import control_values, is_none_like, markdown_table_rows, normalize_link_target
 
 
 def archived_index_text(index_path, text, result):
@@ -109,13 +108,8 @@ def archived_index_text(index_path, text, result):
     return text.replace(section, '\n' + '\n'.join(kept) + '\n', 1) if section else text
 
 
-def schema_supplements(texts, states, result):
-    """Bind append-only schema supplements to exact archived source bytes."""
-    by_id = {}
-    for path in texts:
-        match = RECORD_NAME_RE.fullmatch(path.name)
-        if match:
-            by_id.setdefault(f'ver-{match[1]}-{match[2]}', []).append(path)
+def schema_supplements(texts, archives, result):
+    """Return verified supplements grouped by original, retaining correction identity."""
     supplements = {}
     for path, text in texts.items():
         payloads = re.findall(r'^```recall-schema-supplement\s*\n(.*?)^```\s*$',
@@ -123,25 +117,21 @@ def schema_supplements(texts, states, result):
         if not payloads:
             continue
         values = control_values(unfenced(text))
-        targets = by_id.get((values.get('corrects') or [''])[0], [])
-        match = RECORD_NAME_RE.fullmatch(path.name)
-        valid = (len(payloads) == 1 and states.get(path) == 'archived'
+        target_id = values.get('corrects', [])
+        target = archives.get(target_id[0]) if len(target_id) == 1 else None
+        identity = values.get('version_id', [])
+        valid = (len(payloads) == 1 and target is not None and target != path
+                 and len(identity) == 1 and archives.get(identity[0]) == path
                  and values.get('immutable') == ['true']
                  and values.get('status') == ['correction']
-                 and len(values.get('corrects', [])) == 1 and len(targets) == 1
-                 and match is not None
-                 and values.get('version_id') == [f'ver-{match[1]}-{match[2]}']
                  and not check_required_fields(path, unfenced(text)))
-        target = targets[0] if len(targets) == 1 else None
         digests = re.findall(r'^- corrected_record_sha256:\s*([0-9a-f]{64})\s*$',
                              unfenced(text), re.M)
-        valid = (valid and target != path and states.get(target) == 'archived'
-                 and digests ==
-                 [hashlib.sha256(target.read_bytes()).hexdigest()])
+        valid = valid and digests == [hashlib.sha256(target.read_bytes()).hexdigest()]
         if not valid:
             result.add_error(f'{path.name} 历史格式补充记录的定稿、来源或 SHA256 绑定无效')
             continue
-        supplements.setdefault(target, []).append(payloads[0])
+        supplements.setdefault(target, {})[path] = payloads[0]
     return supplements
 
 
@@ -448,18 +438,33 @@ def check_intent_layer(
         )
 
 
-def rule_linked_versions(*readme_texts: str) -> set:
-    """规则定义行（宪法 + 领域）决策记录列里直接链接的 VER-ID 集合。
-
-    RULE-002：宪法有效决策索引只留指针 + 最近几条，生效 VER 的长期落点是
-    相关规则行的决策记录列；这里收集这些反链供登记对账使用。
-    """
-    linked: set = set()
+def rule_record_names(*readme_texts: str) -> set[str]:
+    """Read local record targets from decision cells, including older headerless rule rows."""
+    linked = set()
     for text in readme_texts:
-        for line in (text or '').splitlines():
-            if RULE_DEF_RE.match(line):
-                linked.update(re.findall(r'\bVER-\d{8}-\d{3}\b', line))
+        for _, _, line, context, columns, cells in lines_with_context(text):
+            if not RULE_DEF_RE.match(line) or TRACE_TITLE.search(context):
+                continue
+            decision_column = next((i for i, name in enumerate(columns) if name in ('决策记录', 'decision_record')),
+                                   None if columns else 4)
+            if decision_column is None or len(cells) <= decision_column:
+                continue
+            for raw in MARKDOWN_LINK_RE.findall(cells[decision_column]):
+                target = normalize_link_target(raw)
+                if target and not re.match(r'^[\w.+-]+:|^[/\\]', target):
+                    name = Path(target.replace('\\', '/')).name
+                    if RECORD_NAME_RE.fullmatch(name):
+                        linked.add(name)
     return linked
+
+
+def current_index_versions(readme: str) -> set[str]:
+    """Read the current decisions table, excluding retrospective subsections and examples."""
+    identities = set()
+    for _, _, line, context, _, _ in lines_with_context(readme):
+        if not TRACE_TITLE.search(context) and (not context or CURRENT_INDEX.search(context)):
+            identities.update(VER_ROW_RE.findall(line))
+    return identities
 
 
 def check_ver_registrations(
@@ -469,14 +474,9 @@ def check_ver_registrations(
     result: 'ValidationResult',
     domain_readme_contents: Optional[List[str]] = None,
     record_states: Optional[dict] = None,
+    verified_corrections=frozenset(),
 ) -> None:
-    """VER 登记对账：records/ 文件 ↔ logic_version/index.md ↔ 现行文档引用。
-
-    每条记录必须登记 index.md；生效记录还必须被现行文档引用——出现在宪法
-    有效决策索引，或被宪法/领域任一规则定义行的决策记录列直接链接（RULE-002：
-    宪法索引只留指针 + 最近几条，全量索引在 index.md）。任何一处缺失都会让
-    追溯链对部分工具静默不可见。同时检测 version_id 撞号。
-    """
+    """Check on-disk registration and current references in the direction of actual use."""
     if record_states is None:
         controls = active_change_controls(index_path.parent.parent)
         record_states = {path: version_record_state(path.read_text(encoding='utf-8'), path, controls)
@@ -518,26 +518,30 @@ def check_ver_registrations(
                 f"logic_version/index.md 有 {ver_id} 行但首列格式不识别"
                 "（应为裸 ID、[ID](path) 或 `ID`，否则会被当作未登记）"
             )
-    readme_vers = set(VER_ROW_RE.findall(readme_content))
-    linked_vers = rule_linked_versions(readme_content, *(domain_readme_contents or []))
+    elif 'archived' in lifecycle_by_id.values():
+        result.add_warning('已有定稿历史记录，缺少 logic_version/index.md')
+    readme_vers = current_index_versions(readme_content)
+    linked_names = rule_record_names(readme_content, *(domain_readme_contents or []))
+    record_names = {path.name for path in version_records}
+    for name in sorted(linked_names - record_names):
+        result.add_error(f"现行规则的决策链接没有对应记录文件: {name}")
+    unlinked = 0
 
     for ver_id in sorted(file_vers):
         state = lifecycle_by_id.get(ver_id, 'archived')
         if state == 'invalid-draft':
             result.add_error(f"{ver_id} 草稿未匹配唯一活跃 CHG 的 revision/slug，或 immutable 字段无效")
             continue
+        linked = bool(linked_names.intersection(file_vers[ver_id]))
         if state == 'draft':
-            if ver_id in index_vers or ver_id in readme_vers:
+            if ver_id in index_vers or ver_id in readme_vers or linked:
                 result.add_warning(f"{ver_id} 是活跃草稿，不应登记为已归档/有效决策")
             continue
         if index_path.exists() and ver_id not in index_vers:
             result.add_warning(f"{ver_id} 未登记到 logic_version/index.md")
         inactive = record_status.get(ver_id) in INACTIVE_RECORD_STATUSES
-        if ver_id not in readme_vers and ver_id not in linked_vers and not inactive:
-            result.add_warning(
-                f"{ver_id} 未被现行文档引用：既不在 logic_readme.md 的有效决策索引，"
-                "也没有任何规则行的决策记录列链接它（RULE-002）"
-            )
+        if not inactive and ver_id not in verified_corrections and ver_id not in readme_vers and not linked:
+            unlinked += 1
         if ver_id in readme_vers and inactive:
             result.add_warning(
                 f"{ver_id} 状态为 {record_status.get(ver_id)}，"
@@ -547,6 +551,8 @@ def check_ver_registrations(
         result.add_error(f"logic_version/index.md 登记的 {ver_id} 没有对应记录文件")
     for ver_id in sorted(readme_vers - set(file_vers)):
         result.add_error(f"logic_readme.md 有效决策索引登记的 {ver_id} 没有对应记录文件")
+    if unlinked:
+        result.add_info(f"{unlinked} 份历史记录未列入现行规则决策列或近期索引；保留用途可用 recall compact 只读预览")
 
 
 def check_chg_analysis_fields(change_path: Path, result: 'ValidationResult') -> None:
@@ -574,37 +580,33 @@ def check_chg_analysis_fields(change_path: Path, result: 'ValidationResult') -> 
                 f"{', '.join(missing)}（RULE-014 要求实施前填写）"
             )
 
-def check_record_requirement_fields(
-    record_text: str, record_name: str, result: 'ValidationResult'
-) -> None:
-    """需求保全：来自 CHG 的记录（change_id != none）必须搬入需求拆解三字段。
-
-    CHG 归档后即从 logic_change.md 删除；三字段不落入不可变记录，
-    需求拆解就只剩 git 考古可查，违反"recall 而非 rescan"的立项目的。
-    只检查规则生效日（2026-08-16，RULE-014 需求保全条款）之后的记录：
-    历史记录缺字段不构成当前状态审查失败（SKILL.md 调用模式约定）。
-    """
+def record_requirement_gap(record_text: str, record_name: str) -> str:
+    """Describe missing CHG evidence on a retained record without inventing a past request."""
     name_match = RECORD_NAME_RE.match(record_name)
     if name_match and name_match.group(1) < '20260816':
-        return
+        return ''
     change_id = re.search(
         r'^\s*-\s*change_id\s*[：:]\s*(\S+)', record_text, re.MULTILINE
     )
     if not change_id:
-        return
+        return ''
     value = change_id.group(1).strip('`')
     if value.lower() in ('none', 'n/a') or value.startswith('<'):
-        return
+        return ''
     missing = [
         field
         for field in CHG_REQUIRED_ANALYSIS_FIELDS
         if not re.search(rf'^\s*-\s*{field}\s*[：:]\s*\S', record_text, re.MULTILINE)
     ]
     if missing:
-        result.add_warning(
-            f"{record_name} 关联 {value} 但缺少需求拆解字段: {', '.join(missing)}"
-            "（归档时应从 CHG 原样搬入，否则需求原文随 CHG 删除而丢失）"
-        )
+        return f"{record_name} 关联 {value} 但缺少需求拆解字段: {', '.join(missing)}"
+    return ''
+
+
+def check_record_requirement_fields(record_text: str, record_name: str, result: 'ValidationResult') -> None:
+    gap = record_requirement_gap(unfenced(record_text), record_name)
+    if gap:
+        result.add_warning(gap)
 
 
 def extract_chg_ids(change_path: Path) -> List[Dict]:
@@ -757,7 +759,7 @@ def check_doc_drift(root: Path, result: 'ValidationResult') -> None:
         result.add_warning(
             f"自上次触及 logic 文档以来已累积 {count} 个提交"
             "（漂移风险：请核对 logic_readme.md 是否仍反映当前代码，"
-            "medium/high 变更应使用带 Ref 行的语义提交）"
+            "提交写明实际变化，已有独立决策记录时再引用 Ref）"
         )
     elif count > 0:
         result.add_info(f"自上次触及 logic 文档以来累积 {count} 个提交")
@@ -803,33 +805,82 @@ def report_untracked_leftovers(paths: List[str], result: 'ValidationResult') -> 
     )
 
 
+def personal_compact_record(project_mode, fields):
+    return (project_mode == ['personal'] and fields.get('governance_mode', project_mode) == ['personal']
+            and fields.get('history_retention', ['compact']) == ['compact']
+            and fields.get('decision_record') != ['required'])
+
+
+def historical_format_gaps(root, readme, domain_texts, archives, metadata, gaps):
+    """Treat a verifiable, unused personal archive's historical gaps as context for later readers."""
+    mode = control_values(unfenced(readme)).get('governance_mode')
+    possible = {
+        path.name for path in archives.values()
+        if path in gaps and metadata[path].get('status') != ['correction']
+        and personal_compact_record(mode, metadata[path])
+    }
+    # A link still in today's decision cell counts even if pruning proposes to replace it.
+    possible.difference_update(rule_record_names(readme, *domain_texts))
+    if not possible:
+        return set()
+    try:
+        return possible.intersection(build_plan(root).exit_candidates)
+    except (OSError, ValueError, RuntimeError):
+        return set()  # Incomplete consumer or Git evidence leaves the normal checks in force.
+
+
 def _validate_version_records(root, version_dir, readme_content, child_readmes, result):
     records = find_version_records(version_dir)
     texts = {path: path.read_text(encoding='utf-8') for path in records}
+    metadata = {path: control_values(unfenced(text)) for path, text in texts.items()}
+    project_mode = control_values(unfenced(readme_content)).get('governance_mode')
+    domain_texts = [child.read_text(encoding='utf-8') for child in child_readmes]
     controls = active_change_controls(root)
     states = {path: version_record_state(text, path, controls) for path, text in texts.items()}
-    supplements = schema_supplements(texts, states, result)
-    corrections = commit_corrections(texts, states)
+    archives = unique_archived_records(texts, states)
+    supplements = schema_supplements(texts, archives, result)
+    requirements = verified_requirement_supplements(root, texts, states, result)
+    corrections = commit_corrections(texts, states, archives)
     valid_corrections = {
         target: [item for item in items if is_valid_git_commit(item['commit'], cwd=root)]
         for target, items in corrections.items()
     }
+    schema_gaps = {p: check_required_fields(p, unfenced(t) + '\n' + '\n'.join(supplements.get(p, {}).values()))
+                   for p, t in texts.items()}
+    request_gaps = {p: record_requirement_gap(unfenced(t), p.name) for p, t in texts.items() if p not in requirements}
+    gaps = {p for p in records if schema_gaps[p] or request_gaps.get(p)}
+    legacy = historical_format_gaps(root, readme_content, domain_texts, archives, metadata, gaps)
     drafts = sum(state == 'draft' for state in states.values())
     result.add_info(f"在 logic_version/records/ 中找到 {len(records)} 个决策记录；活跃草稿 {drafts} 个")
+    no_commit = []
     for path, text in texts.items():
         if states[path] == 'draft':
             result.add_info(f"{path.name} 是关联活跃 CHG 的未归档草稿")
             continue
-        schema_text = text + '\n' + '\n'.join(supplements.get(path, []))
-        missing = check_required_fields(path, schema_text)
+        missing = schema_gaps[path]
         if missing:
-            result.add_error(f"{path.name} 缺少必填字段: {', '.join(missing)}")
+            if path.name in legacy and all(field.startswith('## ') for field in missing):
+                result.add_info(f"{path.name} 旧档章节与现行模板不同，原件可追溯: {', '.join(missing)}")
+            else:
+                result.add_error(f"{path.name} 缺少必填字段: {', '.join(missing)}")
         elif path in supplements:
             result.add_info(f'{path.name} 的格式由绑定原 SHA256 的追加记录补充；原字节保持不变')
-        check_record_requirement_fields(text, path.name, result)
+        if path in requirements:
+            result.add_info(f'{path.name} 的原提案与需求字段已通过追加记录核验')
+        elif request_gaps.get(path):
+            if path.name in legacy:
+                result.add_info(request_gaps[path] + '（历史来源缺口；当时的需求未获验证）')
+            else:
+                result.add_warning(request_gaps[path] + '（核对当时的提案；缺少原始依据时如实保留缺口）')
         commit = record_commit_hash(text)
         match = RECORD_NAME_RE.match(path.name)
         identity = f"ver-{match.group(1)}-{match.group(2)}" if match else ''
+        fields = metadata[path]
+        corrects = fields.get('corrects', [])
+        if fields.get('status') == ['correction'] and any(not is_none_like(ref) for ref in corrects):
+            if (len(corrects) != 1 or archives.get(identity) != path
+                    or corrects[0] not in archives or corrects[0] == identity):
+                result.add_error(f'{path.name} 的 corrects 未绑定到唯一、不同的归档原件')
         appended = valid_corrections.get(identity, [])
         if commit:
             if not is_valid_git_commit(commit, cwd=root):
@@ -837,13 +888,25 @@ def _validate_version_records(root, version_dir, readme_content, child_readmes, 
         elif appended:
             sources = ', '.join(item['version_id'] for item in appended)
             result.add_info(f"{path.name} 的提交关联由追加记录 {sources} 提供；原记录保持不变")
+        elif fields.get('after_commit') in (['none'], ['`none`']) and personal_compact_record(project_mode, fields):
+            no_commit.append(path.name)
         else:
             result.add_warning(f"{path.name} 未关联 Git commit")
         if UNFILLED_PLACEHOLDER_RE.search(text) and not appended:
-            result.add_warning(f"{path.name} 的 after_commit 占位符尚未回填（由受管理 hook 回填；none 须追加关联记录）")
+            result.add_warning(f"{path.name} 含待填写的占位字段；请核实该字段的实际状态")
+    if no_commit:
+        for name in no_commit[:3]:
+            result.add_info(f'{name} 未关联 Git commit（after_commit: none，记录未声明实施提交）')
+        if len(no_commit) > 3:
+            result.add_info(f'另有 {len(no_commit) - 3} 份个人归档同样明确记录尚无实施提交')
+    verified_paths = {item['path'] for items in valid_corrections.values() for item in items}
+    for proof in (supplements, requirements):
+        for sources in proof.values():
+            verified_paths.update(sources)
+    verified_ids = {identity.upper() for identity, path in archives.items() if path in verified_paths}
     check_ver_registrations(
         records, version_dir / 'index.md', readme_content, result,
-        [child.read_text(encoding='utf-8') for child in child_readmes], states,
+        domain_texts, states, verified_ids,
     )
 
 
@@ -864,10 +927,9 @@ def validate_recall() -> ValidationResult:
     if not change_path.exists():
         result.add_warning("未找到 logic_change.md")
 
-    if not version_dir.exists():
-        result.add_warning("未找到 logic_version/ 目录")
-
     readme_content = readme_path.read_text(encoding='utf-8')
+    if not version_dir.exists() and control_values(unfenced(readme_content)).get('governance_mode') != ['personal']:
+        result.add_warning("未找到 logic_version/ 目录")
 
     # 1. 提取规则定义（只有定义行算数；正文/索引/意图层的引用不算重复）
     # RULE-018：已登记的 readme-only 子文档与根文档共用编号空间，一并检查

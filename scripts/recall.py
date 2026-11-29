@@ -85,6 +85,11 @@ def print_help():
     在已定位的项目创建决策记录；缺项目文档失败，不退回技能目录
     示例: recall new "添加暗色模式" "dark-mode"
 
+  compact [--write] [--keep-per-rule N] [--json]
+    默认只读预览，区分保留、待复核、当前可移除及须先处置旧链接的历史记录，--write 才执行整理。
+    示例: recall compact
+    示例: recall compact --write
+
   query file <文件路径>
     查询文件的修改历史和相关决策记录
     示例: recall query file src/main.py
@@ -126,7 +131,11 @@ def print_help():
     写入前核对实际绝对路径，拒绝越界、重复项目根和链接路径
 
   workspace [--closing CHG-ID] [--json]
-    核对任务台账与真实临时文件（含忽略文件），不自动删除
+    核对任务台账，列出尚存的文件、空目录及无法检查的路径
+
+  cleanup <原任务目录或正文的项目相对路径> [--write] [--json]
+    预览该任务可清理的路径。显式写入后如遇拒绝，恢复权限并重跑同一命令。
+    示例: recall cleanup logic_changes/导入核对 --write
 
   conflicts
     检测规则间的潜在冲突
@@ -200,6 +209,24 @@ def cmd_new(args):
     except Exception as e:
         print(f"❌ 错误: {e}")
         return 1
+
+
+def cmd_compact(args):
+    """按现行规则链接压缩历史记录；默认只预览。"""
+    try:
+        import compact_history
+        return compact_history.main(args)
+    except ImportError:
+        print("❌ 错误: 找不到 compact_history.py")
+        return 1
+    except Exception as e:
+        print(f"❌ 压缩失败: {e}")
+        return 1
+
+
+def cmd_cleanup(args):
+    import task_cleanup
+    return task_cleanup.main(args)
 
 def cmd_query(args):
     """查询命令"""
@@ -325,6 +352,18 @@ def cmd_status():
                 print(f"🏛️  领域（部门法）: {len(domains)} 个 —— " + ", ".join(d.module_id for d in domains))
             else:
                 print("🏛️  领域（部门法）: 0 个 ⚠️  宪法未分层（RULE-018 要求至少一个 logic_domains/<domain>/）")
+
+        if readme_path.is_file():
+            from workspace_check import cleanup_overview
+            pending = cleanup_overview(root)
+            if not pending["cleanup_complete"]:
+                print("清理未完成，详情见 recall workspace")
+                for relative in pending["remaining_paths"][:20]:
+                    print(f"   • {relative}")
+                if len(pending["remaining_paths"]) > 20:
+                    print("   完整路径见 recall workspace --json")
+                if pending.get("transaction_paths"):
+                    print("   历史精简受阻或正在运行，条件恢复后重试 recall compact --write")
 
         # 活跃议案：根账本（修宪议案）+ 每个领域账本，按 CHG 标题计数
         ledgers = change_ledgers(root)
@@ -467,11 +506,13 @@ def main():
         'inventory': lambda: workspace_cli.main(args, command='inventory'),
         'path': lambda: workspace_cli.main(args, command='path'),
         'workspace': lambda: workspace_cli.main(args, command='workspace'),
+        'cleanup': lambda: cmd_cleanup(args),
         'next': lambda: task_context.main(args),
         'index': lambda: task_context.main(args, command='index'),
         'init': lambda: cmd_init(args),
         'sync': lambda: cmd_sync(args),
         'new': lambda: cmd_new(args),
+        'compact': lambda: cmd_compact(args),
         'query': lambda: cmd_query(args),
         'list': lambda: cmd_list(args),
         'validate': lambda: cmd_validate(),

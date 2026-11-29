@@ -22,10 +22,10 @@
 - governance_verification: recorded
 - governance_verified_at: 2026-08-08
 - effective_from: 2026-09-04
-- last_verified: 2026-10-27
+- last_verified: 2026-11-29
 - review_trigger: interval:90d; event:major-refactor
 - source_of_truth: scripts/git_sync.py, scripts/init_recall.py
-- source_decisions: 见规则决策列；全量见 ../../logic_version/index.md
+- source_decisions: 现行依据见规则决策列，保留记录见 ../../logic_version/index.md
 - intent_summary: 一条命令完成 Git 接入与同步，提交后自动回填决策记录，本地不长期领先远端
 - intent_sources: INT-20260816-002, INT-20260816-005（宪法功能意图登记）
 - decision_validity: valid
@@ -51,9 +51,9 @@
 
 | rule_id | 规则等级 | 当前有效规则/行为 | why（仅一句可审计摘要） | 决策记录 | 决策依据 | 验证证据 | validity | last_reviewed | review_owner |
 |---|---|---|---|---|---|---|---|---|---|
-| RULE-010 | key | recall init 默认启用仓库级自动同步并安装受管理 post-commit hook。未初始化、配置未开启或 hook 缺失时，提交方仍负责在同轮完成已授权推送，并核 git status -sb 的 ahead 计数；不把默认配置当作推送成功。 | 保证提交与远端同步状态可核验。 | [VER-20260811-001](../../logic_version/records/logic_version-20260811-001-git-auto-sync.md) | 用户确认 | tests/test_git_sync.py；CLI UnpushedHintTests；validate UnpushedCommitTests | valid | 2026-10-27 | Codex |
-| RULE-011 | key | recall sync 默认提交已跟踪变更再同步；recall.autoCommit 控制自动保存，--manual 切为手动。未跟踪文件默认排除，仅 --include-new 或用户先 git add 时纳入；提交前列纳入/排除清单。post-commit hook 不自动提交其他脏文件。 | 自动保存须有明确的文件范围。 | [VER-20260811-003](../../logic_version/records/logic_version-20260811-003-auto-save-sync.md) | 用户确认 | git_sync.py 单元测试（默认排除/`--include-new` 双向用例） | valid | 2026-10-27 | Codex |
-| RULE-013 | key | 提交后由 Ref 行和本次提交内规范命名记录双通道定位并回填 after_commit。只匹配完整字段行，支持 after_commit/commit 两种模板占位符；空字段或叙述中的占位符不回填。标准占位符为 `- after_commit: _待填写_`。 回填失败须告警，内部提交用环境变量防 hook 递归。定稿的 none 不回填，另建 correction/corrects 绑定真实实施 SHA，原记录不变。 | 保持提交可追溯及定稿记录不可变。 | [VER-20260816-002](../../logic_version/records/logic_version-20260816-002-traceability-repair.md)；[VER-20261024-002](../../logic_version/records/logic_version-20261024-002-commit-link.md)；[VER-20261026-003](../../logic_version/records/logic_version-20261026-003-audit-summary-commit-link.md)；[VER-20261026-004](../../logic_version/records/logic_version-20261026-004-policy-boundary-commit-link.md)；[VER-20261027-002](../../logic_version/records/logic_version-20261027-002-public-docs-commit-link.md)；[VER-20261027-003](../../logic_version/records/logic_version-20261027-003-closure-commit-link.md)；[VER-20261027-005](../../logic_version/records/logic_version-20261027-005-cleanup-commit-link.md) | 复现验证 | tests/test_git_sync.py（含端到端与字段行锚定）；`git_sync.AFTER_COMMIT_PLACEHOLDER` | valid | 2026-10-27 | Codex |
+| RULE-010 | key | recall init 默认启用仓库级自动同步并安装受管理 post-commit hook。未初始化、配置未开启或 hook 缺失时，提交方仍负责在同轮完成已授权推送，并核 git status -sb 的 ahead 计数；不把默认配置当作推送成功。 | 保证提交与远端同步状态可核验。 |[VER-20260811-001](../../logic_version/records/logic_version-20260811-001-git-auto-sync.md)| 用户确认 | tests/test_git_sync.py；CLI UnpushedHintTests；validate UnpushedCommitTests | valid | 2026-10-27 | Codex |
+| RULE-011 | key | recall sync 默认提交已跟踪变更再同步；recall.autoCommit 控制自动保存，--manual 切为手动。未跟踪文件默认排除，仅 --include-new 或用户先 git add 时纳入；提交前列纳入/排除清单。post-commit hook 不自动提交其他脏文件。 | 自动保存须有明确的文件范围。 |[VER-20260811-003](../../logic_version/records/logic_version-20260811-003-auto-save-sync.md)| 用户确认 | git_sync.py 单元测试（默认排除/`--include-new` 双向用例） | valid | 2026-10-27 | Codex |
+| RULE-013 | key | 受管理 hook 从 Ref 行或本次提交的规范记录定位文件，只回填独占字段行的 after_commit/commit 占位符，标准写法为 `- after_commit: _待填写_`。回填失败告警，内部提交用环境变量防 hook 递归。定稿的 `none` 保留当时事实。个人项目用已有 Git 提交及实施差异核对后续提交号，只有影响决策、交付或恢复的实质纠正，或明确要求独立留证时，才另建勘误。 | 让提交证据可复查，并减少重复留档。 | [VER-20261129-002](../../logic_version/records/logic_version-20261129-002-decision-retention.md) | user:2026-11-29 | tests/test_git_sync.py、tests/test_record_context.py、references/git-sync.md | valid | 2026-11-29 | Codex |
 
 ## 代码地图
 
@@ -68,7 +68,7 @@
 
 - 提交前核远端、分支、autoSync/autoCommit、实际 hook 与暂存清单；hook 可连带推送，发布授权须在提交前核对。有其他任务的已跟踪改动时逐项暂存并用普通 Git 提交，不再用默认 sync 扩大范围。manual 仅切换自动保存，不等于禁止发布。
 - 远端缺失、网络失败或变基冲突保留本地提交并报告；不得将本地提交成功写成推送成功。
-- medium/high 用带 Ref 的语义提交保留修改理由；自动保存漂移提示见工具链 RULE-015。提交与回填步骤见[Git 同步](../../references/git-sync.md)。
+- 提交说明记录实际修改和理由，已有独立决策记录时用 `Ref:` 指向该文件。提交与回填步骤见[Git 同步](../../references/git-sync.md)，自动保存漂移提示见工具链 RULE-015。
 
 ## 测试与验证
 

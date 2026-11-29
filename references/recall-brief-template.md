@@ -150,7 +150,7 @@
 - root logic_readme: update/none + 原因
 - key-rule decision link: update/none + RULE-ID 与 VER/ADR；只有 ordinary 规则才可填 none
 - root logic_change: create/update/close/none + 原因
-- immutable decision record: create/none + 原因；需要决策或 `history_retention: full` 的 CHG 必须创建完整记录，规则/用户可见行为的中等变更使用 `compact` 记录
+- immutable decision record: 个人任务按根 RULE-003 判断是否需要独立解释决定或保全依据。确需留档时用 `compact`，明确要求完整审计或恢复时才用 `full`。
 - logic_version index: update/none + 原因
 - logic_temp: create/update/clean/none + 路径与期限
 - ADR: create/update/none + 原因

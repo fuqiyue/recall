@@ -23,7 +23,7 @@
 | `status` | `draft` \| `awaiting-decision` \| `implementing` \| `verifying` \| `promoting` \| `blocked` |
 | `proposal_revision` | 方案版本号；实质修改方案/影响面/基线时递增，不等于修订表的执行轮次；表格用法见[多轮修订](workspace-tasks.md#多轮修订) |
 | 目标 | 一句话说明要达到什么 |
-| 理由 | 3-5 条，为什么这么做、放弃了什么 |
+| 理由 | 说明决定当前方案的证据和取舍 |
 | 当前证据 | 读过的代码、测试、运行结果 |
 | 影响范围 | 会改到哪些路径、谁会受影响 |
 | 下一步 | 具体的下一个动作 |
@@ -51,7 +51,7 @@
 
 被依赖条目改版、阻塞或关闭时，依赖项转为 `awaiting-decision` 或 `blocked`，不沿用旧确认继续实施。禁止循环依赖。
 
-已结束任务的重复正文保全移动或原位待清理不新增CHG状态；退出活跃队列后，既有历史索引的“待清理文件”表保留 `task_id/original_path/path/archive/sha256/reason/recorded_at/exit_condition`。字段与步骤见[集中待清理](workspace-tasks.md#删除受阻的集中待清理)。workspace的 `pending_cleanup.cleanup_complete` 独立表示实物清理，不把移动当删除。
+普通个人任务可在晋升阶段用 `cleanup_disposition: delete` 标明正文可删，`cleanup_delivery` 指定交付依据。登记待清理时绑定路径及内容指纹。历史索引的“待清理文件”表沿用 `task_id/original_path/path/archive/sha256/reason/recorded_at/exit_condition`。普通正文原位登记时，`original_path` 和 `path` 指向同一文件，`archive` 写作 `delivery:<交付依据>`。归档任务的 `archive` 仍指向定稿 VER。`workspace` 的 `pending_cleanup.remaining_paths` 和 `cleanup_complete` 给出实物结果。[字段示例与重试](workspace-tasks.md#按原路径重试任务清理)
 
 `conflict_resolution` 的非 `unresolved` 取值只记录已确认或已被更高优先级指令裁定的结果，不由代理自行选择。
 
@@ -73,7 +73,7 @@
 | `task_temp_dirs` | CHG；项目相对路径，任务独占，无则none |
 | `path / artifact_kind / disposition / reason / cleaned_at` | 任务正文产物台账基础五列；keep限deliverable/runtime-data/evidence，临时物任务完成后delete，gitignore不是处置 |
 | `retention_basis / exit_condition / round` | 新台账扩展列：保留依据、移除或复核触发条件、所属轮次；keep须有前两项，旧五列兼容，轮次核对须有round |
-| `current_result / next_action / merged_from` | 顶部唯一当前结果与下一步；merged_from按需保留被并入的活跃CHG-ID，来源、修订事实随同一VER归档 |
+| `current_result / next_action / merged_from` | 顶部只维护当前结果与下一步，合并任务时保留来源 ID。确需独立留档时将必要修订归入同一 VER |
 
 新任务正文在logic_changes，原temp_root/temp_path仅供旧logic_temp兼容；操作见[工作路径与任务](workspace-tasks.md)。台账与文件核对不会自动删除。
 
@@ -88,7 +88,7 @@
 | 单条 `VER-*` | 50-150 行 | 200 行 |
 | `SKILL.md` | < 130 行 | 200 行 |
 
-超过硬上限时按顺序处理：压缩失效细节 → 把已结束内容归档到 `logic_version/` → 降低字段层级。不要靠未登记的新文件解决长度问题；正确出口是按 RULE-018 新建或拆分已登记领域（宪法过长 → 把领域内部规则下放到部门法；领域过长 → 拆成更小领域）。
+超出篇幅时，先移除失效过程、合并用途和退出条件相同的产物说明，保留当前依据、未决事项和必要证据。现行规则确有独立领域时按 RULE-018 拆分。独立历史的准入条件见[归档保全](change-lifecycle.md#归档保全)，文档行数只用于发现阅读负担。
 
 `recall audit`（`audit_logic_map.py --current-state`）的 Density 段按层级报告：`exceeds-hard-limit`（文档越过硬上限）与 `constitution-without-domains`（宪法未登记任何领域）使 current-state / formal-review 静态门失败；`over-target`（领域 readme 附拆分提示）、单条 CHG 越过 80 行（`exceeds-chg-limit`）与 blocked 累积只提示。`--advisory-only` 让前两类也只提示，是存量项目的迁移窗口（RULE-022 ③，VER-20260904-005）。
 

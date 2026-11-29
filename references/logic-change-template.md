@@ -12,9 +12,13 @@
 
 - 机器必填：`status`、`effective: false`、`proposal_revision`、`recall_route`、`changed_by`；进入实施及之后再须真实的 `decision_confirmed_by` / `decision_confirmed_at`。账本已标 personal 时可省块内模式。
 - 任务结构必留：唯一显式 `chg-id` 锚点、已登记的主scope、包含主scope的affected_scopes及根公报行；任务文件不再复制本地索引。
-- 内容必留：目标、理由/当前证据、影响、方案/已有授权、验证与回滚、下一步及[修订记录](workspace-tasks.md#多轮修订)。`owner` / `scope` 用于索引对账。
-- medium/high 必留三字段和正文内产物台账；修改现行规则才追加 `authority_surfaces`，按真实依赖/冲突追加协调字段。见 [字段词汇](field-vocabulary.md)。
+- 内容必留：目标、理由/当前证据、影响、方案/已有授权、验证与回滚、下一步及[修订记录](workspace-tasks.md#多轮修订)。`owner` / `scope` 用于索引对账。验证优先引用已有输入及必要结果，新增文件先做[用途判断](workspace-tasks.md#生成前判断用途)，不因填写本表复制完整现场。
+- medium/high 在正文内记录需求三字段和产物台账。修改现行规则时补 `authority_surfaces`。确需保留独立决策或绑定已有草稿时，补相应 `reserved_version_id` 和 `version_slug`。[字段词汇](field-vocabulary.md)
 - 未获授权保持 draft；已有授权直接填真实来源并进入 implementing，不重复确认。自审结论另写一行，正式字段仅按治理需要追加。
+
+普通个人任务准备删除正文时，在原文件填写 `cleanup_disposition: delete` 和 `cleanup_delivery`，把已完成的剩余动作设为 `next_action: none`，同时保留交付结果和原确认来源。[填写示例](workspace-tasks.md#按原路径重试任务清理)
+
+一次性测试在「验证与回滚」写本轮目的、退出条件和结果。跨轮复测优先复用已有测试 README，写法见[测试说明模板](test-exit-template.md)。声明 `retired_feature` 的任务在本正文核对旧入口、代码和测试，格式见[退役核对](workspace-tasks.md#退役核对)。
 
 ```markdown
 <a id="chg-yyyymmdd-nnn"></a>
@@ -33,7 +37,6 @@
 - raw_request: <忠实转述或稳定来源>
 - decomposition: <本次工作项>
 - fit_analysis: <复用/修改哪个INT及FLOW位置>
-- version_slug: logic_version-YYYYMMDD-NNN-<scope>
 - task_temp_dirs: none
 - current_result: <仅此处维护当前进展及阻塞；旧结果压入修订表>
 - next_action: <下一项可执行动作>
@@ -43,12 +46,12 @@
 ### 拟议制度
 <最小方案与取舍；已有授权来源；未决选择写明>
 ### 验证与回滚
-<验证命令和预期；必要结果与未验证环境；撤销本次增量的方法>
+<验证命令、目的与完成条件，材料去向见台账或测试说明。记录必要结果、未验证环境及撤销本次增量的方法。>
 ### 修订记录
 | 轮次 | 日期 | 方案版本 | 原因与修改 | 涉及文件 | 结果/验证 |
 |---|---|---|---|---|---|
-### 晋升与归档
-<按生命周期的晋升与关案清单：更新readme、安置必要材料并清理；需求与修订归同一VER/index后，删除本任务正文及空目录，核公报和实物退出>
+### 晋升与关案
+<更新现行规则，核对结论和产物去向，移除本任务临时物与正文。确需独立留档时定稿同一 VER 并登记索引。>
 ### 工作区产物台账
 | path | artifact_kind | disposition | reason | cleaned_at | retention_basis | exit_condition | round |
 |---|---|---|---|---|---|---|---|
@@ -80,7 +83,7 @@
 
 - 先按治理模式选择字段：personal 使用下方最小块；collaborative / 正式审查按 [字段词汇](field-vocabulary.md) 追加必要字段。
 - 创建位置、CHG 边界与公报按技能宪法 RULE-018；状态与晋升按 RULE-025 及 [生命周期](change-lifecycle.md)。所有活跃项写 `effective: false`。
-- medium/high 在实施前填写 `raw_request` / `decomposition` / `fit_analysis`；归档原样搬入 VER（RULE-014）。已有明确授权记录其来源，不重复索取同一确认。
+- medium/high 实施前填写 `raw_request` / `decomposition` / `fit_analysis`。确需留独立 VER 时按 RULE-014 将这三字段原样搬入。
 - 本条目的 scope、affected_scopes、proposal_path 与登记表对齐；需要 CHG 时先承接待办，再移除待办行（RULE-027）。
 - 填写实际基线、消费者、确认、验证和剩余动作；字段不提供文件、Git、服务或外部系统权限。
 - 关闭前更新所属 readme、固化所需 VER/index、清理本次工作区，再移除正文并核根公报（RULE-020/025）。
@@ -143,7 +146,7 @@
 - depends_on: none | <CHG-ID@revision-N；多个用 ; 分隔；关闭后改为 VER/ADR/基线引用>
 - conflicts_with: none | <CHG-ID 或精确 authority_surface；多个用 ; 分隔>
 - conflict_resolution: none | unresolved | merge | supersede | sequence-and-revalidate
-- history_retention: compact | full（旧none兼容读取；已有CHG关案至少保留精简VER）
+- history_retention: none | compact | full（按持续用途选择。普通个人任务可省略或填 none，需独立保存选择理由时用 compact，明确审计或恢复要求才用 full）
 - runtime_state: not-implemented | implemented-unmerged | merged-not-deployed | deployed-guarded
 - runtime_environments: none | <实际 local/staging/prod/region；多个用 ; 分隔>
 - feature_flag: none | <FLAG:<稳定ID>=state；仅实际部署受开关控制时填写>
@@ -202,7 +205,7 @@
 
 ### 方案与决策
 
-多轮记录沿用“personal 最小块”的一张修订表，关案搬入同一 VER；不再增加独立过程正文。
+多轮执行在同一张修订表保留有意义的变化。任务需独立留档时，再把精简表移入对应 VER。
 
 | 方案 | 收益 | 风险/坏处 | 复杂度增量 | 状态 |
 |---|---|---|---|---|
@@ -252,7 +255,7 @@
 - [ ] 数据迁移验证完成或不适用
 - [ ] 真实消费者已验证
 - [ ] 回滚路径已验证
-- [ ] 当前制度、不可变决策记录、索引和临时文件清理同步完成
+- [ ] 已核实现行制度、任务产物及清理结果。适用的独立决策已定稿并登记索引
 - [ ] `docs_impact` 已落实；若规则升级为 key，`logic_readme.md` 已链接对应 ADR/VER
 
 ### 开放问题与用户澄清
@@ -263,7 +266,7 @@
 ### 晋升与归档
 
 - target_logic_sections: <生效后更新所属 logic_readme.md（宪法或领域）的哪些章节>
-- version_record: <logic_version/records/logic_version-...md；decision_record=required 时不得为 none>
+- version_record: <按需填写对应决策路径。decision_record=required 时必填，普通执行可填 none>
 - close_condition: <按 RULE-025，AI 语义审查和必要验证通过后主动晋升；当前制度与所需记录/索引就位即移除 CHG，不默认等待人工体验>
 - temp_cleanup: <删除 working/<version_slug> 临时目录的负责人和条件；前提是 logic_temp 工作区产物台账已清零（RULE-020）>
 ~~~
@@ -274,10 +277,10 @@
 - `awaiting-decision`：决策检查点已给出，等待用户或授权决策方确认当前 `proposal_revision`。
 - `implementing`：只有 `decision_gate: not-required`，或确认版本与当前版本一致时才允许进入。
 - `verifying`：AI 正在完成必要验证与语义审查，通过即执行晋升；缺陷继续修复，真实前置写明证据和解除动作。默认不等待真人体验（RULE-025）。
-- `promoting`：按 change-lifecycle.md 清单连续完成文档晋升、历史归档与关闭，不是新的人工审批门。
+- `promoting` 表示正在核实现行文档、产物、必要的独立决策和任务退出。
 - `blocked`：保留当前确认或待确认事实，并写清解除条件；不是无限期停车场。
-- `effective`：仅作为已归档结论；活跃CHG仍为 `effective: false`。按[晋升与关案](change-lifecycle.md#晋升与关案)更新现行制度、核对清理、定稿所需VER/index后删除已结束任务正文并核公报。需求三字段、修订记录与最终意图保全，适用环境如实记录，已启用行为不得长期留在活跃账本。
-- `rejected` / `cancelled`：不得进入当前制度；如果已进行决策检查点，也创建不可变记录保留最终方案与拒绝/取消原因，然后清理临时记录并移除。
-- `rolled-back`：把当前制度恢复为实际状态，生成回滚记录，验证恢复路径，清理临时记录并移除。
+- `effective` 表示留档时生效，活跃 CHG 写 `effective: false`。关闭时按[晋升与关案](change-lifecycle.md#晋升与关案)更新现行制度，核实现实行为、清理及必要证据，再移除任务正文并核公报。
+- `rejected` / `cancelled` 的理由归原任务或仍适用的胜出决策。明确需要长期独立留存时才归档。
+- `rolled-back` 时先让现行规则与实际状态一致，验证恢复路径，按同一留档条件处理回滚结论。
 - 无活跃议案时保留 `active_changes: none`（审计器把 `0` 视为同义）。
 - 本文件随 Git 分支/worktree 版本化，不是跨分支实时锁；并行任务使用不同 CHG-ID，合并时按议案条目处理冲突，禁止整文件覆盖。它以低并发为前提：出现频繁并行写入、跨团队审核或强制权限时，先在外部 Issue/Spec/PR/变更系统协调，再回写主题与 CHG 的稳定引用。机器检查只能验证已声明的依赖、冲突、版本、治理引用和影响面，不能替代对真实消费者、运行数据、代码语义或外部权限控制的核对，也不能证明用户咨询确实发生或确认来源有权裁决。

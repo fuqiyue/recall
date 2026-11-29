@@ -8,6 +8,7 @@
 
 import contextlib
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -739,6 +740,50 @@ class CliGlueSmokeTests(unittest.TestCase):
         code, out = self._run("help")
         self.assertEqual(code, 0)
         self.assertIn("conflicts", out)
+        self.assertIn("cleanup", out)
+
+    @unittest.skipUnless(os.name == "nt", "Uses a Windows directory handle without delete sharing")
+    def test_locked_empty_task_directory_is_reported_and_same_command_can_retry(self):
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.restype = wintypes.BOOL
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "logic_readme.md").write_text("# 临时项目\n", encoding="utf-8")
+            relative = "logic_changes/已交付"
+            folder = root / relative
+            folder.mkdir(parents=True)
+            # OPEN_EXISTING + FILE_FLAG_BACKUP_SEMANTICS opens a directory. Share reads and writes only.
+            handle = kernel.CreateFileW(str(folder), 0x1, 0x3, None, 3, 0x02000000, None)
+            self.assertNotEqual(handle, wintypes.HANDLE(-1).value, ctypes.get_last_error())
+            command = ("cleanup", relative, "--write", "--json")
+            try:
+                code, out = self._run(*command, cwd=root)
+                self.assertNotEqual(code, 0, out)
+                self.assertFalse(json.loads(out)["cleanup_complete"])
+                self.assertIn(relative, out)
+                self.assertTrue(folder.is_dir())
+                _, report = self._run("workspace", "--json", cwd=root)
+                pending = json.loads(report)["pending_cleanup"]
+                self.assertIn(relative, pending["remaining_paths"])
+                self.assertFalse(pending["cleanup_complete"])
+                _, status = self._run("status", cwd=root)
+                self.assertIn(relative, status)
+            finally:
+                kernel.CloseHandle(handle)
+            code, out = self._run(*command, cwd=root)
+            self.assertEqual(code, 0, out)
+            self.assertTrue(json.loads(out)["cleanup_complete"])
+            self.assertFalse(folder.exists())
+            self.assertTrue((root / "logic_changes").is_dir())
+            _, report = self._run("workspace", "--json", cwd=root)
+            self.assertTrue(json.loads(report)["pending_cleanup"]["cleanup_complete"])
 
     def test_status_exits_zero_in_this_repo(self):
         code, out = self._run("status")
@@ -997,7 +1042,10 @@ class PersonalTemplateExampleTests(unittest.TestCase):
         block = block.replace("decision_confirmed_at: none", "decision_confirmed_at: " + date.today().isoformat())
         slug = "logic_version-20261012-991-demo"
         # This fixture intentionally exercises the legacy root/logic_temp pairing.
-        block = block.replace("- task_temp_dirs: none", f"- temp_path: logic_version/working/{slug}/logic_temp.md")
+        block = block.replace(
+            "- task_temp_dirs: none",
+            f"- version_slug: {slug}\n- temp_path: logic_version/working/{slug}/logic_temp.md",
+        )
         with tempfile.TemporaryDirectory() as tmp:
             root = self._copy(tmp)
             ledger = root / "logic_change.md"

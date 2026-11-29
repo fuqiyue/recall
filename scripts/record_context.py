@@ -13,7 +13,7 @@ COMMIT_PATTERNS = (
     r'\bcode\s*:\s*commit\s*:\s*`?([0-9a-f]{7,40})`?',
     r'^\s*-\s*commit\s*[：:]\s*`?([0-9a-f]{7,40})`?\s*$',
 )
-VERSION_ID = re.compile(r'^ver-\d{8}-\d{3}$')
+RECORD_NAME_RE = re.compile(r'^logic_version-(\d{8})-(\d{3})-.+\.md$', re.I)
 
 
 def active_change_controls(root):
@@ -73,13 +73,29 @@ def record_commit_hash(text):
     return ''
 
 
-def commit_corrections(texts, states):
+def unique_archived_records(texts, states):
+    """Match a unique archived filename to its own identity (legacy originals may omit it)."""
+    by_id = {}
+    for path, text in texts.items():
+        match = RECORD_NAME_RE.fullmatch(path.name)
+        if not match:
+            continue
+        identity = f'ver-{match[1]}-{match[2]}'
+        declared = control_values(unfenced(text)).get('version_id', [identity])
+        if identity in by_id or states.get(path) != 'archived' or declared != [identity]:
+            by_id[identity] = None
+        else:
+            by_id[identity] = path
+    return {identity: path for identity, path in by_id.items() if path is not None}
+
+
+def commit_corrections(texts, states, archives=None):
     """Read direct corrections; never mutate originals or treat drafts as evidence."""
+    if archives is None:
+        archives = unique_archived_records(texts, states)
     texts = {path: unfenced(text) for path, text in texts.items()}
-    identities = {
-        value for path, text in texts.items() if states.get(path) == 'archived'
-        for value in control_values(text).get('version_id', []) if VERSION_ID.fullmatch(value)
-    }
+    identities = {identity for identity, path in archives.items()
+                  if control_values(texts[path]).get('version_id') == [identity]}
     evidence = {}
     for path, text in texts.items():
         fields = control_values(text)
@@ -89,14 +105,13 @@ def commit_corrections(texts, states):
             continue
         if len(target) != 1 or target[0] not in identities or target == identity:
             continue
-        filename = re.fullmatch(r'logic_version-(\d{8}-\d{3})-.+\.md', path.name, re.I)
-        if not filename or identity != ['ver-' + filename.group(1)]:
+        if len(identity) != 1 or archives.get(identity[0]) != path:
             continue
         if len(fields.get('after_commit', [])) != 1:
             continue
         # A based_on/code baseline is not evidence of the implementation commit.
         match = re.search(COMMIT_PATTERNS[0], text, re.I | re.M)
-        if match and len(identity) == 1:
+        if match:
             evidence.setdefault(target[0], []).append({
                 'version_id': identity[0].upper(), 'path': path, 'commit': match.group(1),
             })

@@ -21,14 +21,14 @@
 - governance_verification: recorded
 - governance_verified_at: 2026-08-08
 - effective_from: 2026-10-26
-- last_verified: 2026-10-27
+- last_verified: 2026-11-29
 - review_trigger: interval:90d; event:document-model-change
 - source_of_truth: logic_domains/task-workflow/logic_readme.md
-- source_decisions: 见规则决策列；全量见 ../../logic_version/index.md
+- source_decisions: 见规则决策列；当前 compact 记录见 ../../logic_version/index.md；更旧版本由 Git 历史承接
 - intent_summary: 在唯一任务正文保全需求和当前进度，按轮管理产物并完成可验证交付
-- intent_sources: INT-20260816-006, INT-20260903-001, INT-20260907-001, INT-20261020-001
+- intent_sources: INT-20260816-006, INT-20260903-001, INT-20260907-001, INT-20261020-001, INT-20261105-001, INT-20261105-002
 - decision_validity: valid
-- validity_evidence: user:2026-10-26；授权覆盖必要收尾，执行权限仍独立核对
+- validity_evidence: user:2026-11-05（材料筛选）；user:2026-11-29（按持续用途关案）
 
 ## 范围登记与归属
 - canonical_readme: logic_domains/task-workflow/logic_readme.md
@@ -41,10 +41,24 @@
 ## 当前制度
 | rule_id | 规则等级 | 当前有效规则/行为 | why（仅一句可审计摘要） | 决策记录 | 决策依据 | 验证证据 | validity | last_reviewed | review_owner |
 |---|---|---|---|---|---|---|---|---|---|
-| RULE-020 | key | 处置：每轮处理本轮产物，关案前按 RULE-025 核归属/路径后逐项删临时文件和空目录；重复正文另核完整归档及指纹。gitignore 不算清理，核验不重置授权。 台账：按用途区分临时物、deliverable/runtime-data/evidence；keep 写 retention_basis/exit_condition，round 标轮次，旧五列兼容。临时物放独占 scratch_root/临时-具体功能；复用代码、运行材料及必要证据先安置到正式位置，核当前引用和消费者后删临时副本。跨轮保留须有具体依赖及退出条件，不因历史提及或目录名 archive 长期保留整目录。 核对：workspace 对照实物，任务/轮次与全局遗留分列，共享问题归双方；关案无 pending/delete 残留。数量或检查结果不授权删除，检查命令只读，代理执行。simple 用最终汇报；旧用户文件先核归属、引用、原授权。 受阻出口：仅完整归档且无未完事项的独立任务正文，经核验及必要审批仍受限（或无审批渠道），可在策略允许时原字节移至 logic_version/pending_cleanup/CHG-ID/logic_change.md.txt；既有 index 记来源、归档、SHA、退出条件。移动不算删除，workspace 持续核实并提示；业务数据和整目录不适用。 | 把临时产物处置纳入完成条件。 | [VER-20260903-001](../../logic_version/records/logic_version-20260903-001-cleanup-ledger.md)；[VER-20261011-001](../../logic_version/records/logic_version-20261011-001-cleanup-ai-delivery-closure.md)；[VER-20261011-002](../../logic_version/records/logic_version-20261011-002-cleanup-html-explainers.md)；[VER-20261025-006](../../logic_version/records/logic_version-20261025-006-audit-boundary-summary.md)；[VER-20261027-004](../../logic_version/records/logic_version-20261027-004-local-materials-cleanup.md)；[VER-20261027-007](../../logic_version/records/logic_version-20261027-007-workflow-authorization-closure.md) | user:2026-10-27 | 临时台账; status/validate; tests/ | valid | 2026-10-27 | Codex |
-| RULE-025 | key | 授权：同任务沿用仍有效的原范围与条件，完成必要实施、验证、修复、归档和清理；换轮、接手、收尾不重置授权。授权定范围、平台权限定可执行操作、验证定完成结果；三者不互代。personal 由 AI 实施、自审并记录验证，风险通道不自动增加确认轮次。 询问：仅处理原授权未覆盖的实质影响、真实未决选择或明确外部前置；阻塞受影响部分，继续其余工作。人工验收仅在明确要求时设为前置。 权限：环境要求才申请平台审批，附原授权、准确操作及核验依据。拒绝后记录理由与执行状态；只用更安全且策略允许的替代，否则说明缺口请用户介入，不重问整项授权、不换工具规避。 交付：无未决设计/实质阻塞后，更新 readme → 清理核实 → 将 CHG 需求、修订表及结论归入同一 VER，核轮次/最终版本/结果/索引 → 定稿后删除已结束任务正文及空目录，更新公报并核活跃列表和实物退出；旧混合账本只删对应条目。业务完成但清理未完须分别报告，继续可做收尾。取消/否决同样归档，不逐轮建档；早建 VER 保持关联草稿，定稿后不改语义。simple 无 CHG 按通道；环境限制写实，交付反馈另开案。 接续：依赖关闭后重核并绑定 VER/规则，已启用行为不长期挂案。RULE-020 保全移动核对后可退出业务队列，清理另列；移动受阻则 index 记原位待清理。唯一登记、归档、身份及 SHA 均通过才退出活跃发现；源字节变化恢复发现并报错，不清空正文伪装清理。 | 完成可验证交付并保全必要修订历史。 | [VER-20260907-001](../../logic_version/records/logic_version-20260907-001-ai-delivery-closure.md)；[VER-20261025-001](../../logic_version/records/logic_version-20261025-001-pending-cleanup.md)；[VER-20261026-005](../../logic_version/records/logic_version-20261026-005-authorization-through-closure.md)；[VER-20261027-007](../../logic_version/records/logic_version-20261027-007-workflow-authorization-closure.md) | user:2026-10-27 | 生命周期; CHG/VER模板; 本轮归档核对 | valid | 2026-10-27 | Codex |
-| RULE-027 | key | 待办：根 change 可记 idea/planned，留来源、约束、完成条件，启动后移除。 并案：同类需求可统一目标/验收/收尾则合并原 CHG；独立发布/回滚或授权冲突才分案。保留原 ID 来源、需求与修订事实，更新引用。 进度：顶部唯一 status/current_result/next_action；状态变化、实质验证及交接前按证据更新。旧计划收敛为修订表，记轮次/日期/版本/原因/文件/结果并保留失败；轮次按有效节点递增，proposal_revision 仅方案、影响面或基线实变时增加。归档见 RULE-025。 阻塞：记解除动作、责任、复查；next/status 不授权、不调度。 | 保存可靠上下文和修订过程，减少双写。 | [VER-20260907-003](../../logic_version/records/logic_version-20260907-003-task-context.md)；[VER-20261020-002](../../logic_version/records/logic_version-20261020-002-task-revision-history.md)；[VER-20261026-001](../../logic_version/records/logic_version-20261026-001-current-policy-archive-boundary.md) | user:2026-10-26 | 任务上下文/生命周期；scripts/task_context.py + tests/test_task_context.py | valid | 2026-10-27 | Codex |
-| RULE-029 | key | 路径：用户指定文件夹为根，workspace_root 为 .；显式 cwd，根相对路径只拼一次，写前核越界、盘符、链接及重复根。 盘点：声明 scratch_root/data_roots；功能目录由 owned_paths 认领。inventory 有界列名称/类型/归属，数据只列上层。 地图：同文件记逐目录覆盖、时间、预算和边界；只替换完整列举范围，截断/未重扫条目保留旧时间，确认消失才移除旧子树。地图可重建，不是规则真源，不自动搬删；临时退出见 RULE-020。 | 让真实目录可发现，避免路径嵌套和过程文件失控。 | [VER-20261020-001](../../logic_version/records/logic_version-20261020-001-workspace-task-governance.md)；[VER-20261024-001](../../logic_version/records/logic_version-20261024-001-task-context-workspace.md)；[VER-20261026-002](../../logic_version/records/logic_version-20261026-002-root-domain-slim.md) | user:2026-10-24 | tests/test_workspace.py | valid | 2026-10-27 | Codex |
+| RULE-020 | key | 引入前按本页“材料引入与分段退出”筛选必要性及报告引用的实际用途；处置：每轮处理本轮产物，关案前按 RULE-025 核归属/路径后逐项删临时文件和空目录；待清理正文核交付依据与指纹。gitignore 不算清理，核验不重置授权。 台账：按用途区分临时物、deliverable/runtime-data/evidence；keep 写 retention_basis/exit_condition，round 标轮次，旧五列兼容。临时物放独占 scratch_root/临时-具体功能；复用代码、运行材料及必要证据先安置到正式位置，核当前引用和消费者后删临时副本。跨轮保留须有具体依赖及退出条件，不因历史提及或目录名 archive 长期保留整目录。 核对：workspace 对照实物，任务/轮次与全局遗留分列，共享问题归双方；标为清理完成前核实 pending/delete 残留为零。数量或检查结果不授权删除，检查命令只读，代理执行。simple 用最终汇报；旧用户文件先核归属、引用、原授权。 删除受阻按下文“待清理正文与目录”登记和重试。 | 让交付结论及仍待清理的实物都可核对。 |[VER-20261105-001](../../logic_version/records/logic_version-20261105-001-material-minimization.md) · [VER-20261129-003](../../logic_version/records/logic_version-20261129-003-cleanup-retry.md) | user:2026-11-05；user:2026-11-29（一次性核对报告退出） | 临时台账; status/validate; tests/ | valid | 2026-11-29 | Codex |
+| RULE-025 | key | 同任务沿用原授权完成实施、验证、修复和清理。个人任务按根 RULE-003 决定是否建 VER。普通执行在已有交付位置留下必要结果，核清未决项和材料即可移除任务正文；已有 CHG、多轮验证和任务风险等级本身不产生独立历史文件。需要留档的先保全需求、取舍、修订、验证和恢复依据，正式审计约定照常执行。普通独立正文按下文核验退出后，清理欠账继续显示到原路径和空目录均已处置。功能退役还须按文档治理 RULE-030 核实代码和测试。 | 用可用的交付结果和实际处置判断何时关案。 | [VER-20261129-002](../../logic_version/records/logic_version-20261129-002-decision-retention.md) · [VER-20261129-003](../../logic_version/records/logic_version-20261129-003-cleanup-retry.md) | user:2026-11-29 | 生命周期、workspace 关案与 compact 预览 | valid | 2026-11-29 | Codex |
+| RULE-027 | key | 待办：根 change 可记 idea/planned，留来源、约束、完成条件，启动后移除。 并案：同类需求可统一目标/验收/收尾则合并原 CHG；独立发布/回滚或授权冲突才分案。保留原 ID 来源、需求与修订事实，更新引用。 进度：顶部唯一 status/current_result/next_action；状态变化、实质验证及交接前按证据更新。旧计划收敛为修订表，记轮次/日期/版本/原因/文件/结果并保留失败；轮次按有效节点递增，proposal_revision 仅方案、影响面或基线实变时增加。归档见 RULE-025。 阻塞：记解除动作、责任、复查；next/status 不授权、不调度。 | 保存可靠上下文和修订过程，减少双写。 |[VER-20261026-001](../../logic_version/records/logic_version-20261026-001-current-policy-archive-boundary.md)| user:2026-10-26 | 任务上下文/生命周期；scripts/task_context.py + tests/test_task_context.py | valid | 2026-10-27 | Codex |
+| RULE-029 | key | 路径：用户指定文件夹为根，workspace_root 为 .；显式 cwd，根相对路径只拼一次，写前核越界、盘符、链接及重复根。 盘点：声明 scratch_root/data_roots；功能目录由 owned_paths 认领。inventory 有界列名称/类型/归属，数据只列上层。 地图：同文件记逐目录覆盖、时间、预算和边界；只替换完整列举范围，截断/未重扫条目保留旧时间，确认消失才移除旧子树。地图可重建，不是规则真源，不自动搬删；临时退出见 RULE-020。 | 让真实目录可发现，避免路径嵌套和过程文件失控。 |[VER-20261026-002](../../logic_version/records/logic_version-20261026-002-root-domain-slim.md)| user:2026-10-24 | tests/test_workspace.py | valid | 2026-10-27 | Codex |
+
+### 材料引入与分段退出（RULE-020）
+
+- 生成或复制前先判断用途：是否为用户交付物、当前验证不可缺的输入/结果，或具体未完步骤的恢复依赖；不满足就不生成。可用现有来源和短结论说明的，不再复制完整日志、数据库、账号状态、截图集或任务目录。确需备份时限定受影响范围与恢复目标，遵守消费项目的数据合同，不把业务备份变成 Recall 的默认留档。
+- 只读诊断和一次性统计优先用流式查询及有界输出，结论写在现有任务或交付答复。确需临时报告时，复核结束后把适用范围、结果及仍待处理的事项归入原任务或已有交付位置。若已无复测、交付或保留义务，报告可按授权移除。
+- 跨轮保留在既有 retention_basis 写具体消费者、待验证结论或恢复步骤，在 exit_condition 写可判断的事件或复核时点；“审计需要”“以后可能有用”本身不足。不可重建的唯一证据、仍有效恢复点及明确要求的原件保留，哈希不代替原件。
+- 相同用途、消费者和退出条件的一批材料可按专属子目录登记；混合目录分开处置。已完成部分按轮核验退出，保留共享材料时写清真实依赖。消费项目已有保留约定继续适用。
+- 旧报告中“曾检查”的链接只说明查过哪些材料。现行规则、维护手册的实际步骤、在办任务或明确的审计/恢复义务仍需某份记录作依据时，保留对应记录。旧报告没有结论时，从原任务目标和现有证据核对未决项，必要时只复验影响当前判断的部分。事实待核时保全所需原件，在现有任务注明复核条件。确认已无持续用途，报告和查阅清单即可随该轮退出。
+
+### 待清理正文与目录（RULE-020/025）
+
+- 普通个人任务可以在原正文标明交付依据、没有剩余动作，以及该正文可删。核实独立任务身份、结论去向和其余产物后，删除受阻时将项目相对路径与当前内容指纹绑定。标记有效的正文退出活跃清单；内容改变、登记冲突或交付依据失效就重新核对。
+- 已经定稿归档的正文沿用归档身份及 SHA 核验。原位保留，或在策略允许时原字节移到 `logic_version/pending_cleanup/CHG-ID/logic_change.md.txt`，并在历史索引登记。所有待清理项均保留具体来源与复核条件。
+- `workspace` 按实物列出残留文件、空目录和无法检查的位置。显式清理仅处理核验通过的正文和确认为空的目录；目录内其他内容留给其使用者核实。权限恢复后沿用原路径重试，直至实物消失并核对公报。操作示例见[按原路径重试](../../references/workspace-tasks.md#按原路径重试任务清理)。
 
 ## 代码地图
 | 路径/稳定锚点 | artifact_class/layer | contract_class | 职责 | 输入 | 输出 | 权威来源 | 可直接编辑 | 关联测试 |
